@@ -3,7 +3,7 @@ package com.blacklotos0.pixelstarships;
 import android.content.Context;
 import android.graphics.Bitmap;
 
-import cz.adaptech.tesseract4android.TessBaseAPI;
+import com.googlecode.tesseract.android.TessBaseAPI;
 
 import org.json.JSONArray;
 import org.json.JSONException;
