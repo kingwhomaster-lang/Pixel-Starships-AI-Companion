@@ -511,12 +511,13 @@ public final class MainActivity extends Activity {
             names = new JSONArray();
             names.put("Основной");
         }
-        final JSONArray[] finalNames = {names};
+        final JSONArray namesFinal = names;
+        final JSONArray[] finalNames = {namesFinal};
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Сценарии ИИ")
                 .setMessage("Активный сценарий: " + activeName)
-                .setItems(toStringArray(names), (ignored, position) -> {
-                    String name = names.optString(position);
+                .setItems(toStringArray(namesFinal), (ignored, position) -> {
+                    String name = namesFinal.optString(position);
                     try {
                         currentScript = new JSONArray(prefs.getString(
                                 "ai_script_profile:" + name, "[]"));
@@ -1222,10 +1223,7 @@ public final class MainActivity extends Activity {
 
                 addHeading(content, "Выбери отсек, затем нажми на пустую клетку");
                 Spinner roomsSpinner = new Spinner(this);
-                JSONArray catalog = readRoomCatalogCache();
-                if (catalog == null) {
-                    catalog = readRoomCatalogAsset();
-                }
+                final JSONArray catalog = cachedForRoomLevel();
                 List<JSONObject> roomItems = savedBuilderRoomLevel == 0
                         ? roomList(catalog)
                         : roomSelectionLabels(catalog, savedBuilderRoomLevel);
