@@ -7,6 +7,7 @@ Android companion prototype for reviewing AI rules, comparing crew candidates in
 - Checks AI commands written one per line as `condition_id -> action_id`; labels a small known subset, flags repeated conditions, and checks documented research gates.
 - Loads an offline room-catalog snapshot, with filters and detail views; refreshes from the PixyShip rooms API when online and caches the latest response on-device.
 - Provides a personal ship-layout editor: choose a known hull when available, place rooms from the catalog, drag rooms to rearrange them, and save named layouts in separate local profiles. Placement is checked against known hull masks, grid bounds, and other rooms.
+- Includes an offline catalog of 519 character records for search, details and favorites; it does not download character data at runtime.
 - Saves win/loss and recommendation rating locally in Android app preferences.
 - Compares all two-person combinations from up to 12 user-entered crew candidates (`Name=rating`) using 500 repeatable trials per combination.
 - Room catalog can compare two explicitly selected filtered rooms side by side.

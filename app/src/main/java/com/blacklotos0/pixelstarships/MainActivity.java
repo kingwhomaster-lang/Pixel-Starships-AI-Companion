@@ -39,8 +39,6 @@ import java.io.InputStream;
 import java.net.URL;
 import javax.net.ssl.HttpsURLConnection;
 import java.nio.charset.StandardCharsets;
-import java.io.File;
-import java.io.FileOutputStream;
 import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -60,7 +58,6 @@ import org.json.JSONException;
 public final class MainActivity extends Activity {
     private static final int PICK_IMAGE = 41;
     private static final int MAX_IMAGE_BYTES = 8 * 1024 * 1024;
-    private static final int MAX_RESPONSE_BYTES = 1024 * 1024;
     private static final int MAX_ROOM_CATALOG_BYTES = 8 * 1024 * 1024;
     private static final String ROOM_CATALOG_URL = "https://pixyship.com/api/rooms";
     private static final String ROOM_CATALOG_CACHE = "room_catalog.json";
@@ -121,6 +118,8 @@ public final class MainActivity extends Activity {
         addText(page, "Каталоги команд доступны офлайн. Симулятор приближённый и не является точной копией игры.");
         Button globalSearch = addButton(page, "Общий поиск");
         globalSearch.setOnClickListener(view -> openGlobalSearch());
+        Button characterCatalogButton = addButton(page, "Каталог персонажей");
+        characterCatalogButton.setOnClickListener(view -> openCharacterCatalog());
 
         addHeading(page, "Конструктор ИИ");
         conditionSelector = addAutocomplete(page, "Условие из каталога игры", conditionEntries);
@@ -767,6 +766,21 @@ public final class MainActivity extends Activity {
                     }
                 }
             }
+            resultsList.add(new SearchResult("header", "Персонажи", null));
+            JSONArray characters = CharacterCatalog.read(this);
+            if (characters != null) {
+                for (int i = 0; i < characters.length(); i++) {
+                    JSONObject character = characters.optJSONObject(i);
+                    if (character != null && globalSearchMatches(query,
+                            character.optString("name"),
+                            character.optString("rarity"),
+                            character.optString("ability_type"))) {
+                        resultsList.add(new SearchResult("character",
+                                "Персонаж: " + character.optString("name", "Персонаж"),
+                                character));
+                    }
+                }
+            }
             resultsList.add(new SearchResult("header", "ИИ-команды", null));
             try (InputStream input = getAssets().open(AI_CATALOG_ASSET)) {
                 JSONObject root = new JSONObject(new String(
@@ -838,6 +852,15 @@ public final class MainActivity extends Activity {
                         .setPositiveButton("Открыть конструктор", (ignored, which) ->
                                 openShipBuilder(result.item))
                         .show();
+            } else if ("character".equals(result.section)) {
+                addRecent("characters", result.item.optString("id",
+                        result.item.optString("name", "")));
+                dialog.dismiss();
+                new AlertDialog.Builder(this)
+                        .setTitle(result.item.optString("name", "Персонаж"))
+                        .setMessage(CharacterCatalog.formatDetails(result.item))
+                        .setPositiveButton("Закрыть", null)
+                        .show();
             } else if ("ai".equals(result.section)) {
                 String idKey = result.item.optString("id", "");
                 String label = findCatalogLabel(
@@ -897,6 +920,117 @@ public final class MainActivity extends Activity {
                 .setMessage(table.toString())
                 .setPositiveButton("Закрыть", null)
                 .show();
+    }
+
+    private void openCharacterCatalog() {
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Каталог персонажей")
+                .setNegativeButton("Закрыть", (ignored, which) -> ignored.dismiss())
+                .create();
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        int padding = dp(12);
+        content.setPadding(padding, padding, padding, padding);
+
+        TextView status = new TextView(this);
+        status.setText("Встроенный офлайн-каталог персонажей.");
+        content.addView(status);
+        EditText search = new EditText(this);
+        search.setHint("Поиск по имени, редкости или способности");
+        content.addView(search);
+        CheckBox onlyFavorites = new CheckBox(this);
+        onlyFavorites.setText("Только избранное");
+        content.addView(onlyFavorites);
+        ListView list = new ListView(this);
+        content.addView(list, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(480)));
+
+        JSONArray characters = CharacterCatalog.read(this);
+        if (characters == null) {
+            status.setText("Каталог персонажей отсутствует в приложении.");
+        } else {
+            status.setText("Каталог персонажей: " + characters.length() + " записей.");
+        }
+        final JSONArray source = characters == null ? new JSONArray() : characters;
+        final List<JSONObject> visible = new ArrayList<>();
+        final Runnable refresh = new Runnable() {
+            @Override
+            public void run() {
+                visible.clear();
+                String query = search.getText().toString().trim().toLowerCase(Locale.ROOT);
+                for (int i = 0; i < source.length(); i++) {
+                    JSONObject character = source.optJSONObject(i);
+                    if (character == null) {
+                        continue;
+                    }
+                    String id = character.optString("id", "");
+                    if (onlyFavorites.isChecked()
+                            && !favoriteIds("characters").contains(id)) {
+                        continue;
+                    }
+                    String searchable = character.optString("name", "") + " "
+                            + character.optString("rarity", "") + " "
+                            + character.optString("ability_type", "") + " "
+                            + character.optString("description", "");
+                    if (searchable.toLowerCase(Locale.ROOT).contains(query)) {
+                        visible.add(character);
+                    }
+                }
+                visible.sort(Comparator.comparing(
+                        item -> item.optString("name", "").toLowerCase(Locale.ROOT)));
+                List<String> labels = new ArrayList<>();
+                for (JSONObject character : visible) {
+                    String id = character.optString("id", "");
+                    String prefix = favoriteIds("characters").contains(id) ? "★ " : "☆ ";
+                    labels.add(prefix + character.optString("name", "Персонаж")
+                            + " • " + character.optString("rarity", "редкость неизвестна"));
+                }
+                list.setAdapter(new ArrayAdapter<>(
+                        MainActivity.this,
+                        android.R.layout.simple_list_item_1,
+                        labels
+                ));
+            }
+        };
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                refresh.run();
+            }
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+            }
+        });
+        onlyFavorites.setOnCheckedChangeListener((button, checked) -> refresh.run());
+        list.setOnItemClickListener((parent, view, position, id) -> {
+            if (position < 0 || position >= visible.size()) {
+                return;
+            }
+            JSONObject character = visible.get(position);
+            String characterId = character.optString("id", "");
+            addRecent("characters", characterId);
+            new AlertDialog.Builder(this)
+                    .setTitle(character.optString("name", "Персонаж"))
+                    .setMessage(CharacterCatalog.formatDetails(character))
+                    .setNegativeButton("Закрыть", null)
+                    .setPositiveButton(
+                            favoriteIds("characters").contains(characterId)
+                                    ? "Убрать из избранного" : "В избранное",
+                            (ignored, which) -> toggleFavorite("characters", characterId)
+                    )
+                    .show();
+        });
+        refresh.run();
+
+        dialog.setView(content);
+        dialog.show();
+        dialog.getWindow().setLayout(
+                (int) (getResources().getDisplayMetrics().widthPixels * 0.94),
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
     }
 
     private void openRoomCatalog() {
@@ -2535,7 +2669,6 @@ public final class MainActivity extends Activity {
 
     private String formatRoomDetails(JSONObject room) {
             StringBuilder details = new StringBuilder();
-            appendRoomDetail(details, "ID", room, "id");
             appendRoomDetail(details, "Тип", room, "type");
             appendRoomDetail(details, "Уровень", room, "level");
             appendRoomDetail(details, "Размер", room, "width", "×", "height");
@@ -2556,7 +2689,6 @@ public final class MainActivity extends Activity {
             appendRoomDetail(details, "Залп", room, "volley");
             appendRoomDetail(details, "Задержка залпа", room, "volley_delay");
             appendRoomDetail(details, "Тип производства", room, "manufacture_type");
-            appendRoomDetail(details, "ID производимого отряда", room, "craft_design_id");
             appendRoomDetail(details, "Вместимость производства", room, "manufacture_capacity");
             appendRoomDetail(details, "Короткое имя", room, "short_name");
             if (!room.optString("values", "").isEmpty()) {
@@ -2675,8 +2807,7 @@ public final class MainActivity extends Activity {
                 String roomId = room.optString("id", room.optString("name", ""));
                 String prefix = favoriteIds("rooms").contains(roomId) ? "★ " : "☆ ";
                 row.setText(prefix + room.optString("name", "Отсек")
-                        + "  •  " + room.optString("type", "тип не указан")
-                        + "  •  ID " + room.optString("id", "?"));
+                        + "  •  " + room.optString("type", "тип не указан"));
                 row.setTextSize(15);
                 row.setPadding(dp(10), dp(12), dp(10), dp(12));
                 return row;
@@ -3193,9 +3324,9 @@ public final class MainActivity extends Activity {
                 if (bitmap == null) {
                     throw new IllegalArgumentException("Не удалось декодировать изображение.");
                 }
-                String text = recognizeWithTesseract(bitmap);
+                String text = TesseractOcr.recognize(this, bitmap);
                 bitmap.recycle();
-                JSONObject extractedFields = parseOcrFields(text);
+                JSONObject extractedFields = TesseractOcr.parseFields(text);
                 runOnUiThread(() -> {
                     extractionSummaryView.setText(
                             "Tesseract распознал текст. Проверьте JSON: OCR может ошибаться."
@@ -3208,86 +3339,6 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> resultView.setText("Не удалось проанализировать изображение: " + error.getMessage()));
             }
         });
-    }
-
-    private String recognizeWithTesseract(Bitmap bitmap) throws Exception {
-        File languageDirectory = new File(getFilesDir(), "tesseract/tessdata");
-        if (!languageDirectory.isDirectory() && !languageDirectory.mkdirs()) {
-            throw new IllegalStateException("Не удалось создать каталог языковых данных Tesseract.");
-        }
-        copyTesseractLanguage("eng");
-        copyTesseractLanguage("rus");
-
-        com.googlecode.tesseract.android.TessBaseAPI api =
-                new com.googlecode.tesseract.android.TessBaseAPI();
-        try {
-            if (!api.init(new File(getFilesDir(), "tesseract").getAbsolutePath(), "eng+rus")) {
-                throw new IllegalStateException("Tesseract не смог загрузить языковые данные.");
-            }
-            api.setImage(bitmap);
-            String text = api.getUTF8Text();
-            return text == null ? "" : text;
-        } finally {
-            api.end();
-        }
-    }
-
-    private void copyTesseractLanguage(String language) throws Exception {
-        File destination = new File(
-                getFilesDir(),
-                "tesseract/tessdata/" + language + ".traineddata"
-        );
-        if (destination.isFile() && destination.length() > 100_000) {
-            return;
-        }
-        try (InputStream input = getAssets().open("tessdata/" + language + ".traineddata");
-             FileOutputStream output = new FileOutputStream(destination)) {
-            byte[] buffer = new byte[8192];
-            int count;
-            while ((count = input.read(buffer)) != -1) {
-                output.write(buffer, 0, count);
-            }
-        }
-    }
-
-    private JSONObject parseOcrFields(String text) throws JSONException {
-        JSONObject fields = new JSONObject();
-        JSONArray aiCommands = new JSONArray();
-        java.util.regex.Matcher commandMatcher = java.util.regex.Pattern
-                .compile("(?m)(\\d{1,4})\\s*(?:->|=>|→)\\s*(\\d{1,4})")
-                .matcher(text);
-        while (commandMatcher.find()) {
-            JSONObject command = new JSONObject();
-            command.put("condition_id", Integer.parseInt(commandMatcher.group(1)));
-            command.put("action_id", Integer.parseInt(commandMatcher.group(2)));
-            aiCommands.put(command);
-        }
-        fields.put("ai_commands", aiCommands);
-
-        JSONArray crewCandidates = new JSONArray();
-        java.util.regex.Matcher crewMatcher = java.util.regex.Pattern
-                .compile("(?m)^\\s*([^\\n=]{2,40})[=:]\\s*(\\d{1,3})\\s*$")
-                .matcher(text);
-        while (crewMatcher.find()) {
-            JSONObject member = new JSONObject();
-            member.put("name", crewMatcher.group(1).trim());
-            member.put("rating", Integer.parseInt(crewMatcher.group(2)));
-            crewCandidates.put(member);
-        }
-        fields.put("crew_candidates", crewCandidates);
-
-        String lower = text.toLowerCase(Locale.ROOT);
-        if (lower.contains("поражение") || lower.matches("(?s).*\\bloss\\b.*")
-                || lower.contains("lost") || lower.contains("defeat")) {
-            fields.put("battle_result", "loss");
-        } else if (lower.contains("победа") || lower.matches("(?s).*\\bwin\\b.*")
-                || lower.contains("victory")) {
-            fields.put("battle_result", "win");
-        } else {
-            fields.put("battle_result", "unknown");
-        }
-        fields.put("ocr_text", text);
-        return fields;
     }
 
     private static byte[] readBounded(InputStream stream) throws Exception {
@@ -3311,25 +3362,6 @@ public final class MainActivity extends Activity {
                 output.write(buffer, 0, count);
             }
             return output.toByteArray();
-        }
-    }
-
-    private static String readText(InputStream stream) throws Exception {
-        if (stream == null) {
-            return "";
-        }
-        try (InputStream input = stream; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-            byte[] buffer = new byte[4096];
-            int total = 0;
-            int count;
-            while ((count = input.read(buffer)) != -1) {
-                total += count;
-                if (total > MAX_RESPONSE_BYTES) {
-                    throw new IllegalArgumentException("Ответ сервера превышает 1 МБ.");
-                }
-                output.write(buffer, 0, count);
-            }
-            return output.toString(StandardCharsets.UTF_8.name());
         }
     }
 

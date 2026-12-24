@@ -1,0 +1,103 @@
+package com.blacklotos0.pixelstarships;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+
+import com.googlecode.tesseract.android.TessBaseAPI;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+final class TesseractOcr {
+    private TesseractOcr() {
+    }
+
+    static String recognize(Context context, Bitmap bitmap) throws Exception {
+        File tessdata = new File(context.getFilesDir(), "tesseract/tessdata");
+        if (!tessdata.isDirectory() && !tessdata.mkdirs()) {
+            throw new IllegalStateException("Не удалось создать каталог языковых данных Tesseract.");
+        }
+        copyLanguage(context, tessdata, "eng");
+        copyLanguage(context, tessdata, "rus");
+
+        TessBaseAPI api = new TessBaseAPI();
+        try {
+            File tessDirectory = new File(context.getFilesDir(), "tesseract");
+            if (!api.init(tessDirectory.getAbsolutePath(), "eng+rus")) {
+                throw new IllegalStateException("Tesseract не смог загрузить языковые данные.");
+            }
+            api.setImage(bitmap);
+            String text = api.getUTF8Text();
+            return text == null ? "" : text;
+        } finally {
+            api.end();
+        }
+    }
+
+    private static void copyLanguage(
+            Context context,
+            File tessdata,
+            String language
+    ) throws Exception {
+        File destination = new File(tessdata, language + ".traineddata");
+        if (destination.isFile() && destination.length() > 100_000) {
+            return;
+        }
+        try (InputStream input = context.getAssets().open("tessdata/" + language + ".traineddata");
+             FileOutputStream output = new FileOutputStream(destination)) {
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                output.write(buffer, 0, count);
+            }
+        }
+    }
+
+    static JSONObject parseFields(String text) throws JSONException {
+        JSONObject fields = new JSONObject();
+        JSONArray aiCommands = new JSONArray();
+        Matcher commandMatcher = Pattern
+                .compile("(?m)(\\d{1,4})\\s*(?:->|=>|→)\\s*(\\d{1,4})")
+                .matcher(text);
+        while (commandMatcher.find()) {
+            JSONObject command = new JSONObject();
+            command.put("condition_id", Integer.parseInt(commandMatcher.group(1)));
+            command.put("action_id", Integer.parseInt(commandMatcher.group(2)));
+            aiCommands.put(command);
+        }
+        fields.put("ai_commands", aiCommands);
+
+        JSONArray crewCandidates = new JSONArray();
+        Matcher crewMatcher = Pattern
+                .compile("(?m)^\\s*([^\\n=]{2,40})[=:]\\s*(\\d{1,3})\\s*$")
+                .matcher(text);
+        while (crewMatcher.find()) {
+            JSONObject member = new JSONObject();
+            member.put("name", crewMatcher.group(1).trim());
+            member.put("rating", Integer.parseInt(crewMatcher.group(2)));
+            crewCandidates.put(member);
+        }
+        fields.put("crew_candidates", crewCandidates);
+
+        String lower = text.toLowerCase(Locale.ROOT);
+        if (lower.contains("поражение") || lower.contains("lost")
+                || lower.contains("defeat") || lower.matches("(?s).*\\bloss\\b.*")) {
+            fields.put("battle_result", "loss");
+        } else if (lower.contains("победа") || lower.contains("victory")
+                || lower.matches("(?s).*\\bwin\\b.*")) {
+            fields.put("battle_result", "win");
+        } else {
+            fields.put("battle_result", "unknown");
+        }
+        fields.put("ocr_text", text);
+        return fields;
+    }
+}
