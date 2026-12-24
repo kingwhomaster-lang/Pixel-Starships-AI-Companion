@@ -308,6 +308,9 @@ public final class MainActivity extends Activity {
             if (value == null) {
                 continue;
             }
+            if (value.optString("id", "").equals(name)) {
+                return entry.getKey();
+            }
             String valueName = formatAiCatalogEntry(value);
             if (valueName.equalsIgnoreCase(name)) {
                 return entry.getKey();
@@ -692,6 +695,22 @@ public final class MainActivity extends Activity {
     }
 
     private void openGlobalSearch() {
+        final class SearchResult {
+            final String section;
+            final String label;
+            final JSONObject item;
+
+            SearchResult(String section, String label, JSONObject item) {
+                this.section = section;
+                this.label = label;
+                this.item = item;
+            }
+
+            @Override
+            public String toString() {
+                return label;
+            }
+        }
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle("Поиск")
                 .setNegativeButton("Закрыть", (ignored, which) -> ignored.dismiss())
@@ -711,8 +730,8 @@ public final class MainActivity extends Activity {
 
         Runnable update = () -> {
             String query = search.getText().toString().trim().toLowerCase(Locale.ROOT);
-            List<String> labels = new ArrayList<>();
-            labels.add("Отсеки");
+            List<SearchResult> resultsList = new ArrayList<>();
+            resultsList.add(new SearchResult("header", "Отсеки", null));
             JSONArray rooms = readRoomCatalogCache();
             if (rooms == null) {
                 rooms = readRoomCatalogAsset();
@@ -723,12 +742,14 @@ public final class MainActivity extends Activity {
                     if (room != null && globalSearchMatches(query,
                             room.optString("name"), room.optString("name_ru"),
                             room.optString("name_en"))) {
-                        labels.add("Отсек: " + room.optString("name",
-                                room.optString("name_ru", "Отсек")));
+                        resultsList.add(new SearchResult("room",
+                                "Отсек: " + room.optString("name",
+                                        room.optString("name_ru", "Отсек")),
+                                room));
                     }
                 }
             }
-            labels.add("Корабли");
+            resultsList.add(new SearchResult("header", "Корабли", null));
             JSONArray hulls = readShipCatalogCache();
             if (hulls != null) {
                 for (int i = 0; i < hulls.length(); i++) {
@@ -736,30 +757,39 @@ public final class MainActivity extends Activity {
                     if (hull != null && globalSearchMatches(query,
                             hull.optString("name"), hull.optString("name_ru"),
                             hull.optString("name_en"))) {
-                        labels.add("Корабль: " + hull.optString("name",
-                                hull.optString("name_ru", "Корабль")));
+                        resultsList.add(new SearchResult("hull",
+                                "Корабль: " + hull.optString("name",
+                                        hull.optString("name_ru", "Корабль")),
+                                hull));
                     }
                 }
             }
-            labels.add("ИИ-команды");
+            resultsList.add(new SearchResult("header", "ИИ-команды", null));
             try (InputStream input = getAssets().open(AI_CATALOG_ASSET)) {
                 JSONObject root = new JSONObject(new String(
                         readBounded(input, 2 * 1024 * 1024), StandardCharsets.UTF_8));
                 JSONArray commands = root.optJSONArray("commands");
+                List<String> seenAiLabels = new ArrayList<>();
                 if (commands != null) {
                     for (int i = 0; i < commands.length(); i++) {
                         JSONObject entry = commands.optJSONObject(i);
                         if (entry != null && globalSearchMatches(query,
                                 entry.optString("name"), entry.optString("name_ru"),
                                 entry.optString("name_en"))) {
-                            labels.add("ИИ: " + formatAiCatalogEntry(entry));
+                            String visibleName = uniqueAiCatalogLabel(
+                                    formatAiCatalogEntry(entry), seenAiLabels);
+                            seenAiLabels.add(visibleName);
+                            resultsList.add(new SearchResult("ai",
+                                    "ИИ: " + visibleName, entry));
                         }
                     }
                 }
-            } catch (Exception ignored) {
+            } catch (Exception error) {
+                resultView.setText("Не удалось выполнить поиск по каталогу ИИ: "
+                        + error.getMessage());
             }
             results.setAdapter(new ArrayAdapter<>(
-                    this, android.R.layout.simple_list_item_1, labels));
+                    this, android.R.layout.simple_list_item_1, resultsList));
         };
         search.addTextChangedListener(new android.text.TextWatcher() {
             @Override
@@ -774,19 +804,49 @@ public final class MainActivity extends Activity {
             }
         });
         results.setOnItemClickListener((parent, view, position, id) -> {
-            String label = (String) parent.getItemAtPosition(position);
-            if (label == null || label.endsWith("Отсеки") || label.endsWith("Корабли")
-                    || label.endsWith("ИИ-команды")) {
+            Object selected = parent.getItemAtPosition(position);
+            if (selected == null) {
                 return;
             }
-            dialog.dismiss();
-            if (label.startsWith("Отсек: ")) {
-                openRoomCatalog();
-            } else if (label.startsWith("Корабль: ")) {
-                openShipBuilder();
-            } else {
-                // ИИ-команда уже доступна в основном конструкторе.
-                resultView.setText(label.substring(4));
+            SearchResult result = (SearchResult) selected;
+            if (result.item == null) {
+                return;
+            }
+            if ("room".equals(result.section)) {
+                addRecent("rooms", result.item.optString("id",
+                        result.item.optString("name", "")));
+                dialog.dismiss();
+                new AlertDialog.Builder(this)
+                        .setTitle(result.item.optString("name", "Отсек"))
+                        .setMessage(formatRoomDetails(result.item))
+                        .setPositiveButton("Закрыть", null)
+                        .show();
+            } else if ("hull".equals(result.section)) {
+                addRecent("hulls", result.item.optString("id",
+                        result.item.optString("name", "")));
+                dialog.dismiss();
+                new AlertDialog.Builder(this)
+                        .setTitle(result.item.optString("name", "Корабль"))
+                        .setMessage("Уровень корпуса: " + hullLevel(result.item)
+                                + "\nРазмер сетки: "
+                                + result.item.optInt("columns", 0) + "×"
+                                + result.item.optInt("rows", 0))
+                        .setNegativeButton("Закрыть", null)
+                        .setPositiveButton("Открыть конструктор", (ignored, which) ->
+                                openShipBuilder(result.item))
+                        .show();
+            } else if ("ai".equals(result.section)) {
+                String idKey = result.item.optString("id", "");
+                String label = findCatalogLabel(
+                        "condition".equals(result.item.optString("kind"))
+                                ? conditionEntries : actionEntries,
+                        idKey);
+                if ("condition".equals(result.item.optString("kind"))) {
+                    conditionSelector.setText(label, false);
+                } else {
+                    actionSelector.setText(label, false);
+                }
+                dialog.dismiss();
             }
         });
         update.run();
@@ -1203,6 +1263,10 @@ public final class MainActivity extends Activity {
     }
 
     private void openShipBuilder() {
+        openShipBuilder(null);
+    }
+
+    private void openShipBuilder(JSONObject requestedHull) {
                 AlertDialog dialog = new AlertDialog.Builder(this)
                         .setTitle("Мои корабли")
                         .setNegativeButton("Закрыть", (ignored, which) -> ignored.dismiss())
@@ -1477,6 +1541,15 @@ public final class MainActivity extends Activity {
                 };
                 columns.addTextChangedListener(customSizeWatcher);
                 rows.addTextChangedListener(customSizeWatcher);
+                if (requestedHull != null) {
+                    showAllHulls.setChecked(true);
+                    refreshHullItems.run();
+                    int requestedHullPosition = findHullPositionById(
+                            visibleHullItems, requestedHull.optString("id", ""));
+                    if (requestedHullPosition >= 0) {
+                        hullsSpinner.setSelection(requestedHullPosition);
+                    }
+                }
                 updateGrid.run();
 
                 grid.setCellListener((column, row) -> {
@@ -1980,6 +2053,15 @@ public final class MainActivity extends Activity {
             }
         }
         return false;
+    }
+
+    private static int findHullPositionById(List<JSONObject> hullItems, String id) {
+        for (int i = 0; i < hullItems.size(); i++) {
+            if (id.equals(hullItems.get(i).optString("id", ""))) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     private static void refreshHullSpinner(
