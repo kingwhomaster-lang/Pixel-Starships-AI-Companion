@@ -1601,6 +1601,10 @@ public final class MainActivity extends Activity {
                         placement.put("width", dimensions[0]);
                         placement.put("height", dimensions[1]);
                         placement.put("color", 0xff41677f | (design.optString("name").hashCode() & 0x001f1f1f));
+                        JSONObject sprite = design.optJSONObject("sprite");
+                        if (sprite != null) {
+                            placement.put("sprite", new JSONObject(sprite.toString()));
+                        }
                         placements[0].put(placement);
                         grid.setLayout(gridSize[0], gridSize[1], selectedMask[0], placements[0]);
                         builderStatus.setText("Добавлен " + placement.optString("name")
@@ -1690,6 +1694,7 @@ public final class MainActivity extends Activity {
                     columns.setText(String.valueOf(saved.optInt("columns", 10)));
                     rows.setText(String.valueOf(saved.optInt("rows", 8)));
                     placements[0] = copyArray(saved.optJSONArray("rooms"));
+                    applyRoomSprites(placements[0], roomList(catalog));
                     gridSize[0] = Math.max(1, saved.optInt("columns", 10));
                     gridSize[1] = Math.max(1, saved.optInt("rows", 8));
                     String savedMask = saved.optString("mask", "");
@@ -2139,6 +2144,33 @@ public final class MainActivity extends Activity {
                     }
                 }
                 return result;
+    }
+
+    private static void applyRoomSprites(JSONArray placements, List<JSONObject> catalog) {
+        if (placements == null || catalog == null) {
+            return;
+        }
+        for (int i = 0; i < placements.length(); i++) {
+            JSONObject placement = placements.optJSONObject(i);
+            if (placement == null || placement.optJSONObject("sprite") != null) {
+                continue;
+            }
+            String roomId = placement.optString("id", "");
+            for (JSONObject room : catalog) {
+                if (roomId.equals(room.optString("id", ""))) {
+                    JSONObject sprite = room.optJSONObject("sprite");
+                    if (sprite != null) {
+                        try {
+                            placement.put("sprite", new JSONObject(sprite.toString()));
+                        } catch (JSONException error) {
+                            throw new IllegalStateException(
+                                    "Не удалось восстановить текстуру отсека.", error);
+                        }
+                    }
+                    break;
+                }
+            }
+        }
     }
 
     private static int[] roomDimensions(JSONObject room) {
