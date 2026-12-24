@@ -938,7 +938,8 @@ public final class MainActivity extends Activity {
                 cached = readRoomCatalogAsset();
             }
             if (cached != null) {
-                attachRoomCatalog(cached, search, characteristic, comparison, characteristicValue, list);
+                attachRoomCatalog(cached, search, characteristic, comparison, characteristicValue,
+                        list, roomLevel, showAllRooms, roomSort, onlyFavorites);
                 status.setText("Сохранённый каталог: " + cached.length() + " отсеков. "
                         + (readRoomCatalogCache() == null
                         ? "Встроенный офлайн-снимок; параметры могут быть неполными."
@@ -1001,8 +1002,10 @@ public final class MainActivity extends Activity {
             });
 
             refresh.setOnClickListener(view ->
-                    fetchRoomCatalog(status, search, characteristic, comparison, characteristicValue, list, refresh));
-            fetchRoomCatalog(status, search, characteristic, comparison, characteristicValue, list, refresh);
+                    fetchRoomCatalog(status, search, characteristic, comparison, characteristicValue,
+                            list, refresh, roomLevel, showAllRooms, roomSort, onlyFavorites));
+            fetchRoomCatalog(status, search, characteristic, comparison, characteristicValue,
+                    list, refresh, roomLevel, showAllRooms, roomSort, onlyFavorites);
         }
 
     private void fetchRoomCatalog(
@@ -1012,7 +1015,11 @@ public final class MainActivity extends Activity {
             Spinner comparison,
             EditText characteristicValue,
             ListView list,
-            Button refresh
+            Button refresh,
+            Spinner roomLevel,
+            CheckBox showAllRooms,
+            Spinner roomSort,
+            CheckBox onlyFavorites
     ) {
             refresh.setEnabled(false);
             status.setText("Загружаю каталог PixyShip…");
@@ -1038,7 +1045,9 @@ public final class MainActivity extends Activity {
                     JSONArray rooms = parseRoomCatalog(response);
                     persistRoomCatalog(response);
                     runOnUiThread(() -> {
-                        attachRoomCatalog(rooms, search, characteristic, comparison, characteristicValue, list);
+                        attachRoomCatalog(rooms, search, characteristic, comparison,
+                                characteristicValue, list, roomLevel, showAllRooms,
+                                roomSort, onlyFavorites);
                         status.setText("Каталог PixyShip обновлён: " + rooms.length() + " отсеков. "
                                 + DateFormat.getDateTimeInstance().format(new Date()));
                         refresh.setEnabled(true);
@@ -1050,7 +1059,9 @@ public final class MainActivity extends Activity {
                             available = readRoomCatalogAsset();
                         }
                         if (available != null) {
-                            attachRoomCatalog(available, search, characteristic, comparison, characteristicValue, list);
+                            attachRoomCatalog(available, search, characteristic, comparison,
+                                    characteristicValue, list, roomLevel, showAllRooms,
+                                    roomSort, onlyFavorites);
                         }
                         status.setText("Сеть недоступна. Показан локальный каталог. "
                                 + "Нажмите «Обновить» для повторной загрузки.");
@@ -1070,9 +1081,16 @@ public final class MainActivity extends Activity {
             Spinner characteristic,
             Spinner comparison,
             EditText characteristicValue,
-            ListView list
+            ListView list,
+            Spinner roomLevel,
+            CheckBox showAllRooms,
+            Spinner roomSort,
+            CheckBox onlyFavorites
     ) {
             RoomCatalogAdapter adapter = new RoomCatalogAdapter(rooms);
+            adapter.setAvailability(roomLevel.getSelectedItemPosition(), showAllRooms.isChecked());
+            adapter.setSortMode(roomSort.getSelectedItemPosition());
+            adapter.setOnlyFavorites(onlyFavorites.isChecked());
             list.setAdapter(adapter);
             if (search.getTag() == null) {
                 search.setTag(new Object[]{characteristic, comparison, characteristicValue});
@@ -1129,6 +1147,7 @@ public final class MainActivity extends Activity {
                     }
                 });
             }
+            filterRoomCatalog(adapter, search, characteristic, comparison, characteristicValue);
             list.setOnItemClickListener((parent, view, position, id) -> {
                 Object currentAdapter = list.getAdapter();
                 JSONObject room = currentAdapter instanceof RoomCatalogAdapter
