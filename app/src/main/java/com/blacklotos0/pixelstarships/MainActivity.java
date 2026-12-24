@@ -3380,22 +3380,34 @@ public final class MainActivity extends Activity {
     private void analyzeScreenshot(Uri imageUri) {
         resultView.setText("Распознаю скриншот локально…");
         executor.execute(() -> {
+            Bitmap bitmap = null;
             try {
                 ContentResolver resolver = getContentResolver();
                 String mime = resolver.getType(imageUri);
-                if (!"image/jpeg".equals(mime) && !"image/png".equals(mime) && !"image/webp".equals(mime)) {
-                    throw new IllegalArgumentException("Поддерживаются только JPEG, PNG и WebP.");
+                if (mime != null && !mime.startsWith("image/")) {
+                    throw new IllegalArgumentException("Выбранный файл не является изображением.");
                 }
-                Bitmap bitmap;
                 try (InputStream input = resolver.openInputStream(imageUri)) {
                     byte[] image = readBounded(input);
-                    bitmap = BitmapFactory.decodeByteArray(image, 0, image.length);
+                    BitmapFactory.Options bounds = new BitmapFactory.Options();
+                    bounds.inJustDecodeBounds = true;
+                    BitmapFactory.decodeByteArray(image, 0, image.length, bounds);
+                    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                        throw new IllegalArgumentException("Не удалось прочитать размеры изображения.");
+                    }
+                    int sampleSize = 1;
+                    while (bounds.outWidth / sampleSize > 4096
+                            || bounds.outHeight / sampleSize > 4096) {
+                        sampleSize *= 2;
+                    }
+                    BitmapFactory.Options options = new BitmapFactory.Options();
+                    options.inSampleSize = sampleSize;
+                    bitmap = BitmapFactory.decodeByteArray(image, 0, image.length, options);
                 }
                 if (bitmap == null) {
                     throw new IllegalArgumentException("Не удалось декодировать изображение.");
                 }
                 String text = TesseractOcr.recognize(this, bitmap);
-                bitmap.recycle();
                 JSONObject extractedFields = TesseractOcr.parseFields(this, text);
                 runOnUiThread(() -> {
                     extractionSummaryView.setText(
@@ -3407,6 +3419,10 @@ public final class MainActivity extends Activity {
                 });
             } catch (Exception error) {
                 runOnUiThread(() -> resultView.setText("Не удалось проанализировать изображение: " + error.getMessage()));
+            } finally {
+                if (bitmap != null && !bitmap.isRecycled()) {
+                    bitmap.recycle();
+                }
             }
         });
     }

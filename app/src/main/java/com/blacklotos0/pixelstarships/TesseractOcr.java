@@ -49,15 +49,25 @@ final class TesseractOcr {
             String language
     ) throws Exception {
         File destination = new File(tessdata, language + ".traineddata");
-        if (destination.isFile() && destination.length() > 100_000) {
-            return;
+        try (InputStream input = context.getAssets().open("tessdata/" + language + ".traineddata")) {
+            long assetSize = input.available();
+            if (destination.isFile() && destination.length() == assetSize) {
+                return;
+            }
         }
+        File temporary = new File(tessdata, language + ".traineddata.tmp");
         try (InputStream input = context.getAssets().open("tessdata/" + language + ".traineddata");
-             FileOutputStream output = new FileOutputStream(destination)) {
+             FileOutputStream output = new FileOutputStream(temporary)) {
             byte[] buffer = new byte[8192];
             int count;
             while ((count = input.read(buffer)) != -1) {
                 output.write(buffer, 0, count);
+            }
+            output.getFD().sync();
+        }
+        if (!temporary.renameTo(destination)) {
+            if (!destination.delete() || !temporary.renameTo(destination)) {
+                throw new IllegalStateException("Не удалось установить файл языка Tesseract.");
             }
         }
     }
