@@ -42,6 +42,7 @@ final class TesseractOcr {
 
         TessBaseAPI api = new TessBaseAPI();
         Bitmap enlarged = null;
+        Bitmap thresholded = null;
         try {
             File tessDirectory = new File(context.getFilesDir(), "tesseract");
             if (!api.init(tessDirectory.getAbsolutePath(), "eng+rus")) {
@@ -54,19 +55,30 @@ final class TesseractOcr {
             double bestScore = qualityScore(bestText, bestConfidence);
 
             int targetSide = Math.max(bitmap.getWidth(), bitmap.getHeight());
-            if (targetSide < 3000) {
-                float scale = Math.min(1.75f, 3000f / targetSide);
+            long sourcePixels = (long) bitmap.getWidth() * bitmap.getHeight();
+            float pixelLimitScale = (float) Math.sqrt(4_000_000d / sourcePixels);
+            if (targetSide < 3500 && pixelLimitScale > 1f) {
+                float scale = Math.min(2f, pixelLimitScale);
                 Matrix matrix = new Matrix();
                 matrix.setScale(scale, scale);
                 enlarged = Bitmap.createBitmap(
                         bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(), matrix, true);
                 api.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT);
                 api.setImage(enlarged);
-                String enlargedText = safe(api.getUTF8Text());
-                int enlargedConfidence = api.meanConfidence();
-                if (qualityScore(enlargedText, enlargedConfidence) > bestScore) {
-                    bestText = enlargedText;
-                    bestConfidence = enlargedConfidence;
+                Recognition candidate = readRecognition(api);
+                if (qualityScore(candidate.text, candidate.confidence) > bestScore) {
+                    bestText = candidate.text;
+                    bestConfidence = candidate.confidence;
+                    bestScore = qualityScore(bestText, bestConfidence);
+                }
+
+                thresholded = createThresholdedBitmap(enlarged);
+                api.setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO);
+                api.setImage(thresholded);
+                candidate = readRecognition(api);
+                if (qualityScore(candidate.text, candidate.confidence) > bestScore) {
+                    bestText = candidate.text;
+                    bestConfidence = candidate.confidence;
                 }
             }
             return new Recognition(bestText, bestConfidence);
@@ -75,7 +87,73 @@ final class TesseractOcr {
             if (enlarged != null && !enlarged.isRecycled()) {
                 enlarged.recycle();
             }
+            if (thresholded != null && !thresholded.isRecycled()) {
+                thresholded.recycle();
+            }
         }
+    }
+
+    private static Recognition readRecognition(TessBaseAPI api) {
+        return new Recognition(safe(api.getUTF8Text()), api.meanConfidence());
+    }
+
+    private static Bitmap createThresholdedBitmap(Bitmap source) {
+        int width = source.getWidth();
+        int height = source.getHeight();
+        int[] pixels = new int[width * height];
+        source.getPixels(pixels, 0, width, 0, 0, width, height);
+        int[] histogram = new int[256];
+        for (int pixel : pixels) {
+            int red = (pixel >> 16) & 0xff;
+            int green = (pixel >> 8) & 0xff;
+            int blue = pixel & 0xff;
+            int gray = (red * 299 + green * 587 + blue * 114) / 1000;
+            histogram[gray]++;
+        }
+        int threshold = otsuThreshold(histogram, pixels.length);
+        for (int i = 0; i < pixels.length; i++) {
+            int pixel = pixels[i];
+            int gray = ((((pixel >> 16) & 0xff) * 299)
+                    + (((pixel >> 8) & 0xff) * 587)
+                    + ((pixel & 0xff) * 114)) / 1000;
+            int value = gray >= threshold ? 0xffffffff : 0xff000000;
+            pixels[i] = value;
+        }
+        Bitmap result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        result.setPixels(pixels, 0, width, 0, 0, width, height);
+        return result;
+    }
+
+    private static int otsuThreshold(int[] histogram, int totalPixels) {
+        long totalWeighted = 0;
+        for (int value = 0; value < histogram.length; value++) {
+            totalWeighted += (long) value * histogram[value];
+        }
+        long backgroundWeighted = 0;
+        int backgroundPixels = 0;
+        double maxVariance = -1;
+        int bestThreshold = 127;
+        for (int value = 0; value < histogram.length; value++) {
+            backgroundPixels += histogram[value];
+            if (backgroundPixels == 0) {
+                continue;
+            }
+            int foregroundPixels = totalPixels - backgroundPixels;
+            if (foregroundPixels == 0) {
+                break;
+            }
+            backgroundWeighted += (long) value * histogram[value];
+            double backgroundMean = (double) backgroundWeighted / backgroundPixels;
+            double foregroundMean = (double) (totalWeighted - backgroundWeighted) / foregroundPixels;
+            double difference = backgroundMean - foregroundMean;
+            double variance = (double) backgroundPixels * foregroundPixels
+                    * difference * difference;
+            if (variance > maxVariance) {
+                maxVariance = variance;
+                bestThreshold = value;
+            }
+        }
+        return bestThreshold;
     }
 
     private static String safe(String text) {
