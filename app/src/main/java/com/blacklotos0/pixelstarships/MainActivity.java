@@ -865,13 +865,19 @@ public final class MainActivity extends Activity {
         return false;
     }
 
-    private void compareRoomItems(RoomCatalogAdapter adapter) {
+    private void compareRoomItems(RoomCatalogAdapter adapter, int firstPosition, int secondPosition) {
         if (adapter == null || adapter.getCount() < 2) {
             resultView.setText("Для сравнения нужны два отсека.");
             return;
         }
-        JSONObject a = adapter.getItem(0);
-        JSONObject b = adapter.getItem(1);
+        int safeFirst = Math.max(0, Math.min(firstPosition, adapter.getCount() - 1));
+        int safeSecond = Math.max(0, Math.min(secondPosition, adapter.getCount() - 1));
+        if (safeFirst == safeSecond) {
+            resultView.setText("Выберите два разных отсека.");
+            return;
+        }
+        JSONObject a = adapter.getItem(safeFirst);
+        JSONObject b = adapter.getItem(safeSecond);
         String[] fields = {
                 "Энергия", "Генерация энергии", "Прочность", "Защита",
                 "Вместимость", "Урон отсеку", "Урон корпусу", "Урон щиту"
@@ -973,6 +979,10 @@ public final class MainActivity extends Activity {
             CheckBox onlyFavorites = new CheckBox(this);
             onlyFavorites.setText("Только избранное");
             content.addView(onlyFavorites);
+            Spinner firstRoomToCompare = new Spinner(this);
+            Spinner secondRoomToCompare = new Spinner(this);
+            content.addView(firstRoomToCompare);
+            content.addView(secondRoomToCompare);
             Button compareRooms = new Button(this);
             compareRooms.setText("Сравнить");
             content.addView(compareRooms);
@@ -1015,6 +1025,37 @@ public final class MainActivity extends Activity {
                 status.setText("Каталог не найден: повторно установите приложение или подключитесь к сети.");
             }
 
+            final Runnable updateRoomComparisonSelectors = new Runnable() {
+                @Override
+                public void run() {
+                    Object adapterObject = list.getAdapter();
+                    if (!(adapterObject instanceof RoomCatalogAdapter)) {
+                        firstRoomToCompare.setAdapter(null);
+                        secondRoomToCompare.setAdapter(null);
+                        return;
+                    }
+                    RoomCatalogAdapter adapter = (RoomCatalogAdapter) adapterObject;
+                    List<String> labels = new ArrayList<>();
+                    for (int i = 0; i < adapter.getCount(); i++) {
+                        JSONObject room = adapter.getItem(i);
+                        labels.add(room.optString("name", "Отсек") + " • "
+                                + room.optString("type", "тип не указан"));
+                    }
+                    ArrayAdapter<String> labelsAdapter = new ArrayAdapter<>(
+                            MainActivity.this,
+                            android.R.layout.simple_spinner_dropdown_item,
+                            labels
+                    );
+                    firstRoomToCompare.setAdapter(labelsAdapter);
+                    secondRoomToCompare.setAdapter(labelsAdapter);
+                    if (adapter.getCount() > 1) {
+                        firstRoomToCompare.setSelection(0);
+                        secondRoomToCompare.setSelection(1);
+                    }
+                }
+            };
+            updateRoomComparisonSelectors.run();
+
             android.widget.AdapterView.OnItemSelectedListener roomOptionsChanged =
                     new android.widget.AdapterView.OnItemSelectedListener() {
                         @Override
@@ -1030,6 +1071,7 @@ public final class MainActivity extends Activity {
                                 roomAdapter.setSortMode(roomSort.getSelectedItemPosition());
                                 filterRoomCatalog(roomAdapter, search, characteristic,
                                         comparison, characteristicValue);
+                                list.post(updateRoomComparisonSelectors);
                             }
                         }
 
@@ -1047,26 +1089,35 @@ public final class MainActivity extends Activity {
                     roomAdapter.setSortMode(roomSort.getSelectedItemPosition());
                     filterRoomCatalog(roomAdapter, search, characteristic,
                             comparison, characteristicValue);
+                    list.post(updateRoomComparisonSelectors);
                 }
             });
             onlyFavorites.setOnCheckedChangeListener((button, checked) -> {
                 Object adapter = list.getAdapter();
                 if (adapter instanceof RoomCatalogAdapter) {
                     ((RoomCatalogAdapter) adapter).setOnlyFavorites(checked);
+                    list.post(updateRoomComparisonSelectors);
                 }
             });
             compareRooms.setOnClickListener(view -> {
                 Object adapter = list.getAdapter();
                 if (adapter instanceof RoomCatalogAdapter) {
-                    compareRoomItems((RoomCatalogAdapter) adapter);
+                    compareRoomItems(
+                            (RoomCatalogAdapter) adapter,
+                            firstRoomToCompare.getSelectedItemPosition(),
+                            secondRoomToCompare.getSelectedItemPosition()
+                    );
                 }
             });
 
-            refresh.setOnClickListener(view ->
-                    fetchRoomCatalog(status, search, characteristic, comparison, characteristicValue,
-                            list, refresh, roomLevel, showAllRooms, roomSort, onlyFavorites));
+            refresh.setOnClickListener(view -> {
+                fetchRoomCatalog(status, search, characteristic, comparison, characteristicValue,
+                        list, refresh, roomLevel, showAllRooms, roomSort, onlyFavorites);
+                list.postDelayed(updateRoomComparisonSelectors, 800);
+            });
             fetchRoomCatalog(status, search, characteristic, comparison, characteristicValue,
                     list, refresh, roomLevel, showAllRooms, roomSort, onlyFavorites);
+            list.postDelayed(updateRoomComparisonSelectors, 800);
         }
 
     private void fetchRoomCatalog(

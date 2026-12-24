@@ -9,6 +9,7 @@ Android companion prototype for reviewing AI rules, comparing crew candidates in
 - Provides a personal ship-layout editor: choose a known hull when available, place rooms from the catalog, drag rooms to rearrange them, and save named layouts in separate local profiles. Placement is checked against known hull masks, grid bounds, and other rooms.
 - Saves win/loss and recommendation rating locally in Android app preferences.
 - Compares all two-person combinations from up to 12 user-entered crew candidates (`Name=rating`) using 500 repeatable trials per combination.
+- Room catalog can compare two explicitly selected filtered rooms side by side.
 - Adjusts the model's ranking using recorded outcomes and ratings for the same crew pair; the app shows how many personal battles influenced each estimate.
 - Offers screenshot upload only after an explicit confirmation. Extracted JSON is editable; after review, users can explicitly apply recognized AI commands, rated crew, and battle result to the form, or save the JSON locally. The original image is not saved. The Android app requires an HTTPS service URL, and the Gemini API key stays on the server.
 
