@@ -31,6 +31,7 @@ final class CharacterCatalog {
         }
         StringBuilder details = new StringBuilder();
         append(details, "Редкость", character.optString("rarity"));
+        append(details, "Команда", character.optString("team"));
         append(details, "Пол", character.optString("gender"));
         append(details, "Раса", character.optString("race"));
         append(details, "Минимальный уровень корабля", character.optString("min_ship_level"));

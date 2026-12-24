@@ -722,7 +722,7 @@ public final class MainActivity extends Activity {
         int padding = dp(12);
         content.setPadding(padding, padding, padding, padding);
         EditText search = new EditText(this);
-        search.setHint("Поиск по отсекам, кораблям и ИИ-командам");
+        search.setHint("Поиск по отсекам, кораблям, персонажам и ИИ-командам");
         content.addView(search);
         ListView results = new ListView(this);
         content.addView(results, new LinearLayout.LayoutParams(
@@ -774,6 +774,8 @@ public final class MainActivity extends Activity {
                     if (character != null && globalSearchMatches(query,
                             character.optString("name"),
                             character.optString("rarity"),
+                            character.optString("team"),
+                            character.optString("role"),
                             character.optString("ability_type"))) {
                         resultsList.add(new SearchResult("character",
                                 "Персонаж: " + character.optString("name", "Персонаж"),
@@ -938,6 +940,37 @@ public final class MainActivity extends Activity {
         EditText search = new EditText(this);
         search.setHint("Поиск по имени, редкости или способности");
         content.addView(search);
+        Spinner rarityFilter = new Spinner(this);
+        Spinner teamFilter = new Spinner(this);
+        List<String> rarityLabels = new ArrayList<>();
+        rarityLabels.add("Любая редкость");
+        List<String> teamLabels = new ArrayList<>();
+        teamLabels.add("Любая команда");
+        JSONArray charactersForFilters = CharacterCatalog.read(this);
+        java.util.SortedSet<String> rarityValues = new java.util.TreeSet<>(Locale.ROOT);
+        java.util.SortedSet<String> teamValues = new java.util.TreeSet<>(Locale.ROOT);
+        for (int i = 0; i < charactersForFilters.length(); i++) {
+            JSONObject character = charactersForFilters.optJSONObject(i);
+            if (character == null) {
+                continue;
+            }
+            String rarity = character.optString("rarity", "").trim();
+            String team = character.optString("team", "").trim();
+            if (!rarity.isEmpty()) {
+                rarityValues.add(rarity);
+            }
+            if (!team.isEmpty()) {
+                teamValues.add(team);
+            }
+        }
+        rarityLabels.addAll(rarityValues);
+        teamLabels.addAll(teamValues);
+        rarityFilter.setAdapter(new ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_dropdown_item, rarityLabels));
+        teamFilter.setAdapter(new ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_dropdown_item, teamLabels));
+        content.addView(rarityFilter);
+        content.addView(teamFilter);
         CheckBox onlyFavorites = new CheckBox(this);
         onlyFavorites.setText("Только избранное");
         content.addView(onlyFavorites);
@@ -968,8 +1001,23 @@ public final class MainActivity extends Activity {
                             && !favoriteIds("characters").contains(id)) {
                         continue;
                     }
+                    String rarity = rarityFilter.getSelectedItemPosition() == 0
+                            ? ""
+                            : rarityFilter.getSelectedItem().toString();
+                    if (!rarity.isEmpty()
+                            && !rarity.equalsIgnoreCase(character.optString("rarity", ""))) {
+                        continue;
+                    }
+                    String team = teamFilter.getSelectedItemPosition() == 0
+                            ? ""
+                            : teamFilter.getSelectedItem().toString();
+                    if (!team.isEmpty()
+                            && !team.equalsIgnoreCase(character.optString("team", ""))) {
+                        continue;
+                    }
                     String searchable = character.optString("name", "") + " "
                             + character.optString("rarity", "") + " "
+                            + character.optString("team", "") + " "
                             + character.optString("ability_type", "") + " "
                             + character.optString("description", "");
                     if (searchable.toLowerCase(Locale.ROOT).contains(query)) {
@@ -983,7 +1031,9 @@ public final class MainActivity extends Activity {
                     String id = character.optString("id", "");
                     String prefix = favoriteIds("characters").contains(id) ? "★ " : "☆ ";
                     labels.add(prefix + character.optString("name", "Персонаж")
-                            + " • " + character.optString("rarity", "редкость неизвестна"));
+                            + " • " + character.optString("rarity", "редкость неизвестна")
+                            + (character.optString("team", "").isEmpty()
+                            ? "" : " • " + character.optString("team")));
                 }
                 list.setAdapter(new ArrayAdapter<>(
                         MainActivity.this,
@@ -1005,6 +1055,24 @@ public final class MainActivity extends Activity {
             }
         });
         onlyFavorites.setOnCheckedChangeListener((button, checked) -> refresh.run());
+        android.widget.AdapterView.OnItemSelectedListener characterFiltersChanged =
+                new android.widget.AdapterView.OnItemSelectedListener() {
+                    @Override
+                    public void onItemSelected(
+                            android.widget.AdapterView<?> parent,
+                            View view,
+                            int position,
+                            long id
+                    ) {
+                        refresh.run();
+                    }
+
+                    @Override
+                    public void onNothingSelected(android.widget.AdapterView<?> parent) {
+                    }
+                };
+        rarityFilter.setOnItemSelectedListener(characterFiltersChanged);
+        teamFilter.setOnItemSelectedListener(characterFiltersChanged);
         list.setOnItemClickListener((parent, view, position, id) -> {
             if (position < 0 || position >= visible.size()) {
                 return;
