@@ -15,6 +15,7 @@ import android.widget.ArrayAdapter;
 import android.widget.AutoCompleteTextView;
 import android.widget.BaseAdapter;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.Filter;
 import android.widget.Filterable;
@@ -45,6 +46,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.HashSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONException;
@@ -60,6 +63,7 @@ public final class MainActivity extends Activity {
     private static final String AI_CATALOG_ASSET = "ai-command-reference.json";
     private static final String SHIP_CATALOG_URL = "https://pixyship.com/api/ships";
     private static final String SHIP_CATALOG_CACHE = "ship_catalog.json";
+    private static final String ROOM_SHIP_LEVEL_KEY = "room_ship_level";
     private static final String PREFERENCES = "companion";
     private static final String PROFILE_PREFERENCES = "user_ship_profiles";
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -110,7 +114,9 @@ public final class MainActivity extends Activity {
         title.setTextSize(24);
         title.setTypeface(null, Typeface.BOLD);
         page.addView(title);
-        addText(page, "Каталоги команд доступны офлайн. Выбирайте только пункты списка; коды C/A — индексы локального каталога, не игровые ID. Симулятор приближённый и не является точной копией игры.");
+        addText(page, "Каталоги команд доступны офлайн. Симулятор приближённый и не является точной копией игры.");
+        Button globalSearch = addButton(page, "Общий поиск");
+        globalSearch.setOnClickListener(view -> openGlobalSearch());
 
         addHeading(page, "Конструктор ИИ");
         conditionSelector = addAutocomplete(page, "Условие из каталога игры", conditionEntries);
@@ -122,6 +128,14 @@ public final class MainActivity extends Activity {
         page.addView(rulesSummary);
         Button clearScript = addButton(page, "Очистить сценарий ИИ");
         clearScript.setOnClickListener(view -> clearAiScript());
+        Button checkScript = addButton(page, "Проверить сценарий");
+        checkScript.setOnClickListener(view -> validateAiScript());
+        Button copyScript = addButton(page, "Копировать сценарий");
+        copyScript.setOnClickListener(view -> copyAiScript());
+        Button shareScript = addButton(page, "Поделиться сценарием");
+        shareScript.setOnClickListener(view -> shareAiScript());
+        Button importScript = addButton(page, "Импортировать сценарий");
+        importScript.setOnClickListener(view -> importAiScript());
         loadAiCatalog();
         loadAiScript();
         renderAiScript();
@@ -234,8 +248,9 @@ public final class MainActivity extends Activity {
                         || code.isEmpty() || english.isEmpty()) {
                     continue;
                 }
-                String display = code + " | " + english
-                        + (russian.isEmpty() || russian.equals(english) ? "" : " — " + russian);
+                String display = formatAiCatalogEntry(entry);
+                display = uniqueAiCatalogLabel(display,
+                        "condition".equals(kind) ? conditions : actions);
                 if ("condition".equals(kind)) {
                     conditionEntries.put(display, entry);
                     conditions.add(display);
@@ -255,6 +270,48 @@ public final class MainActivity extends Activity {
             actionSelector.setEnabled(false);
             rulesSummary.setText("Не удалось загрузить встроенный каталог ИИ: " + error.getMessage());
         }
+    }
+
+    private static String formatAiCatalogEntry(JSONObject entry) {
+        if (entry == null) {
+            return "";
+        }
+        String russian = entry.optString("name_ru", "").trim();
+        if (!russian.isEmpty()) {
+            return russian;
+        }
+        return entry.optString("name_en", "").trim();
+    }
+
+    private static String uniqueAiCatalogLabel(String label, List<String> existing) {
+        if (label.isEmpty()) {
+            return "Без названия";
+        }
+        int suffix = 2;
+        String candidate = label;
+        while (existing.contains(candidate)) {
+            candidate = label + " (" + suffix + ")";
+            suffix++;
+        }
+        return candidate;
+    }
+
+    private static String findCatalogLabel(Map<String, JSONObject> entries, String name) {
+        JSONObject direct = entries.get(name);
+        if (direct != null) {
+            return name;
+        }
+        for (Map.Entry<String, JSONObject> entry : entries.entrySet()) {
+            JSONObject value = entry.getValue();
+            if (value == null) {
+                continue;
+            }
+            String valueName = formatAiCatalogEntry(value);
+            if (valueName.equalsIgnoreCase(name)) {
+                return entry.getKey();
+            }
+        }
+        return name;
     }
 
     private void loadAiScript() {
@@ -313,13 +370,124 @@ public final class MainActivity extends Activity {
                     .append(" → ")
                     .append(command.optString("action_name_ru",
                             command.optString("action_name")))
-                    .append(" [")
-                    .append(command.optString("condition_code"))
-                    .append(" / ")
-                    .append(command.optString("action_code"))
-                    .append("]\n");
+                    .append('\n');
         }
         rulesSummary.setText(text.toString());
+    }
+
+    private void validateAiScript() {
+        List<String> findings = new ArrayList<>();
+        if (currentScript.length() == 0) {
+            findings.add("Сценарий пустой.");
+        }
+        Map<String, Integer> conditionCounts = new HashMap<>();
+        String previousAction = null;
+        for (int i = 0; i < currentScript.length(); i++) {
+            JSONObject command = currentScript.optJSONObject(i);
+            if (command == null) {
+                continue;
+            }
+            String conditionName = command.optString("condition_name_ru",
+                    command.optString("condition_name"));
+            String actionName = command.optString("action_name_ru",
+                    command.optString("action_name"));
+            conditionCounts.put(conditionName,
+                    conditionCounts.getOrDefault(conditionName, 0) + 1);
+            if (actionName.equals(previousAction)) {
+                findings.add("Несколько одинаковых действий подряд.");
+            }
+            previousAction = actionName;
+            JSONObject condition = findCatalogEntry(conditionEntries, conditionName);
+            if (condition != null) {
+                String research = condition.optString("required_research_ru",
+                        condition.optString("required_research"));
+                if (!research.isEmpty()) {
+                    findings.add("нужно исследование: " + research);
+                }
+            }
+            if ("Нет".equalsIgnoreCase(conditionName)) {
+                findings.add("Правило после условия «Нет» стоит первым или дальше никогда не сработает.");
+            }
+        }
+        for (Map.Entry<String, Integer> entry : conditionCounts.entrySet()) {
+            if (entry.getValue() > 1) {
+                findings.add("Дубликат правила: " + entry.getKey());
+            }
+        }
+        if (findings.isEmpty()) {
+            findings.add("Предупреждений нет.");
+        }
+        StringBuilder message = new StringBuilder();
+        for (String finding : findings) {
+            message.append("• ").append(finding).append('\n');
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Проверка сценария")
+                .setMessage(message.toString())
+                .setPositiveButton("Закрыть", null)
+                .show();
+    }
+
+    private JSONObject aiExportObject() throws JSONException {
+        JSONObject export = new JSONObject();
+        export.put("rules", currentScript);
+        return export;
+    }
+
+    private void copyAiScript() {
+        try {
+            String text = aiExportObject().toString();
+            android.content.ClipboardManager clipboard =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Сценарий ИИ", text));
+            resultView.setText("Сценарий скопирован в буфер.");
+        } catch (JSONException error) {
+            resultView.setText("Не удалось подготовить сценарий.");
+        }
+    }
+
+    private void shareAiScript() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType("application/json");
+            intent.putExtra(Intent.EXTRA_TEXT, aiExportObject().toString());
+            startActivity(Intent.createChooser(intent, "Поделиться сценарием ИИ"));
+        } catch (JSONException error) {
+            resultView.setText("Не удалось подготовить сценарий.");
+        }
+    }
+
+    private void importAiScript() {
+        android.content.ClipboardManager clipboard =
+                (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (!clipboard.hasPrimaryClip()) {
+            resultView.setText("В буфере нет текста сценария.");
+            return;
+        }
+        android.content.ClipData.Item item = clipboard.getPrimaryClip().getItemAt(0);
+        CharSequence text = item == null ? null : item.getText();
+        if (text == null) {
+            resultView.setText("В буфере нет текста сценария.");
+            return;
+        }
+        try {
+            JSONObject imported = new JSONObject(text.toString());
+            JSONArray rules = imported.optJSONArray("rules");
+            if (rules == null) {
+                throw new JSONException("Формат должен содержать список rules.");
+            }
+            for (int i = 0; i < rules.length(); i++) {
+                if (!rules.opt(i).getClass().equals(JSONObject.class)) {
+                    throw new JSONException("Каждое правило должно быть объектом.");
+                }
+            }
+            currentScript = rules;
+            persistAiScript();
+            renderAiScript();
+            resultView.setText("Сценарий импортирован.");
+        } catch (JSONException error) {
+            resultView.setText("Неверный формат сценария: " + error.getMessage());
+        }
     }
 
     private void persistAiScript() {
@@ -352,6 +520,145 @@ public final class MainActivity extends Activity {
         return "profile:" + profile.trim().toLowerCase(Locale.ROOT) + ":" + key;
     }
 
+    private Set<String> favoriteIds(String kind) {
+        return new HashSet<>(getSharedPreferences(PREFERENCES, MODE_PRIVATE)
+                .getStringSet("favorites:" + kind, new HashSet<>()));
+    }
+
+    private void toggleFavorite(String kind, String id) {
+        Set<String> ids = favoriteIds(kind);
+        if (!ids.add(id)) {
+            ids.remove(id);
+        }
+        getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit()
+                .putStringSet("favorites:" + kind, ids).apply();
+    }
+
+    private void addRecent(String kind, String id) {
+        List<String> recent = new ArrayList<>(getSharedPreferences(PREFERENCES, MODE_PRIVATE)
+                .getStringSet("recent:" + kind, new HashSet<>()));
+        recent.remove(id);
+        recent.add(0, id);
+        while (recent.size() > 10) {
+            recent.remove(recent.size() - 1);
+        }
+        getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit()
+                .putStringSet("recent:" + kind, new HashSet<>(recent)).apply();
+    }
+
+    private void openGlobalSearch() {
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Поиск")
+                .setNegativeButton("Закрыть", (ignored, which) -> ignored.dismiss())
+                .create();
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        int padding = dp(12);
+        content.setPadding(padding, padding, padding, padding);
+        EditText search = new EditText(this);
+        search.setHint("Поиск по отсекам, кораблям и ИИ-командам");
+        content.addView(search);
+        ListView results = new ListView(this);
+        content.addView(results, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(420)));
+        dialog.setView(content);
+        dialog.show();
+
+        Runnable update = () -> {
+            String query = search.getText().toString().trim().toLowerCase(Locale.ROOT);
+            List<String> labels = new ArrayList<>();
+            labels.add("Отсеки");
+            JSONArray rooms = readRoomCatalogCache();
+            if (rooms == null) {
+                rooms = readRoomCatalogAsset();
+            }
+            if (rooms != null) {
+                for (int i = 0; i < rooms.length(); i++) {
+                    JSONObject room = rooms.optJSONObject(i);
+                    if (room != null && globalSearchMatches(query,
+                            room.optString("name"), room.optString("name_ru"),
+                            room.optString("name_en"))) {
+                        labels.add("Отсек: " + room.optString("name",
+                                room.optString("name_ru", "Отсек")));
+                    }
+                }
+            }
+            labels.add("Корабли");
+            JSONArray hulls = readShipCatalogCache();
+            if (hulls != null) {
+                for (int i = 0; i < hulls.length(); i++) {
+                    JSONObject hull = hulls.optJSONObject(i);
+                    if (hull != null && globalSearchMatches(query,
+                            hull.optString("name"), hull.optString("name_ru"),
+                            hull.optString("name_en"))) {
+                        labels.add("Корабль: " + hull.optString("name",
+                                hull.optString("name_ru", "Корабль")));
+                    }
+                }
+            }
+            labels.add("ИИ-команды");
+            try (InputStream input = getAssets().open(AI_CATALOG_ASSET)) {
+                JSONObject root = new JSONObject(new String(
+                        readBounded(input, 2 * 1024 * 1024), StandardCharsets.UTF_8));
+                JSONArray commands = root.optJSONArray("commands");
+                if (commands != null) {
+                    for (int i = 0; i < commands.length(); i++) {
+                        JSONObject entry = commands.optJSONObject(i);
+                        if (entry != null && globalSearchMatches(query,
+                                entry.optString("name"), entry.optString("name_ru"),
+                                entry.optString("name_en"))) {
+                            labels.add("ИИ: " + formatAiCatalogEntry(entry));
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            results.setAdapter(new ArrayAdapter<>(
+                    this, android.R.layout.simple_list_item_1, labels));
+        };
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                update.run();
+            }
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+            }
+        });
+        results.setOnItemClickListener((parent, view, position, id) -> {
+            String label = (String) parent.getItemAtPosition(position);
+            if (label == null || label.endsWith("Отсеки") || label.endsWith("Корабли")
+                    || label.endsWith("ИИ-команды")) {
+                return;
+            }
+            dialog.dismiss();
+            if (label.startsWith("Отсек: ")) {
+                openRoomCatalog();
+            } else if (label.startsWith("Корабль: ")) {
+                openShipBuilder();
+            } else {
+                // ИИ-команда уже доступна в основном конструкторе.
+                resultView.setText(label.substring(4));
+            }
+        });
+        update.run();
+    }
+
+    private static boolean globalSearchMatches(String query, String... names) {
+        if (query.isEmpty()) {
+            return true;
+        }
+        for (String name : names) {
+            if (name != null && name.toLowerCase(Locale.ROOT).contains(query)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void openRoomCatalog() {
             AlertDialog dialog = new AlertDialog.Builder(this)
                     .setTitle("Каталог отсеков")
@@ -369,6 +676,42 @@ public final class MainActivity extends Activity {
             EditText search = new EditText(this);
             search.setHint("Поиск по названию или типу");
             content.addView(search);
+
+            Spinner roomLevel = new Spinner(this);
+            JSONArray roomLevelCatalog = cachedForRoomLevel();
+            int roomMaxLevel = maxRoomLevel(roomLevelCatalog);
+            int savedRoomLevel = getSharedPreferences(PREFERENCES, MODE_PRIVATE)
+                    .getInt(ROOM_SHIP_LEVEL_KEY, 0);
+            List<String> roomLevelLabels = new ArrayList<>();
+            roomLevelLabels.add("Все уровни");
+            for (int level = 1; level <= Math.max(roomMaxLevel, 20); level++) {
+                roomLevelLabels.add("Уровень корабля " + level);
+            }
+            roomLevel.setAdapter(new ArrayAdapter<>(
+                    this, android.R.layout.simple_spinner_dropdown_item, roomLevelLabels
+            ));
+            roomLevel.setSelection(savedRoomLevel == 0 ? 0
+                    : Math.max(0, Math.min(savedRoomLevel, roomLevelLabels.size() - 1)));
+            content.addView(roomLevel);
+
+            CheckBox showAllRooms = new CheckBox(this);
+            showAllRooms.setText("Показывать все версии");
+            showAllRooms.setChecked(savedRoomLevel == 0);
+            content.addView(showAllRooms);
+
+            Spinner roomSort = new Spinner(this);
+            roomSort.setAdapter(new ArrayAdapter<>(
+                    this,
+                    android.R.layout.simple_spinner_dropdown_item,
+                    new String[]{
+                            "Мин. уровень корабля ↑",
+                            "Мин. уровень корабля ↓",
+                            "Уровень отсека ↑",
+                            "Уровень отсека ↓",
+                            "Название"
+                    }
+            ));
+            content.addView(roomSort);
 
             Spinner characteristic = new Spinner(this);
             characteristic.setAdapter(new ArrayAdapter<>(
@@ -423,9 +766,50 @@ public final class MainActivity extends Activity {
                         + (readRoomCatalogCache() == null
                         ? "Встроенный офлайн-снимок; параметры могут быть неполными."
                         : readRoomCatalogCacheTime()));
+                RoomCatalogAdapter current = (RoomCatalogAdapter) list.getAdapter();
+                if (current != null) {
+                    current.setAvailability(savedRoomLevel == 0 ? 0 : savedRoomLevel,
+                            showAllRooms.isChecked());
+                    current.setSortMode(roomSort.getSelectedItemPosition());
+                }
             } else {
                 status.setText("Каталог не найден: повторно установите приложение или подключитесь к сети.");
             }
+
+            android.widget.AdapterView.OnItemSelectedListener roomOptionsChanged =
+                    new android.widget.AdapterView.OnItemSelectedListener() {
+                        @Override
+                        public void onItemSelected(android.widget.AdapterView<?> parent,
+                                                   View view, int position, long id) {
+                            Object adapter = list.getAdapter();
+                            if (adapter instanceof RoomCatalogAdapter) {
+                                RoomCatalogAdapter roomAdapter = (RoomCatalogAdapter) adapter;
+                                int level = roomLevel.getSelectedItemPosition();
+                                getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit()
+                                        .putInt(ROOM_SHIP_LEVEL_KEY, level).apply();
+                                roomAdapter.setAvailability(level, showAllRooms.isChecked());
+                                roomAdapter.setSortMode(roomSort.getSelectedItemPosition());
+                                filterRoomCatalog(roomAdapter, search, characteristic,
+                                        comparison, characteristicValue);
+                            }
+                        }
+
+                        @Override
+                        public void onNothingSelected(android.widget.AdapterView<?> parent) {
+                        }
+                    };
+            roomLevel.setOnItemSelectedListener(roomOptionsChanged);
+            roomSort.setOnItemSelectedListener(roomOptionsChanged);
+            showAllRooms.setOnCheckedChangeListener((button, checked) -> {
+                Object adapter = list.getAdapter();
+                if (adapter instanceof RoomCatalogAdapter) {
+                    RoomCatalogAdapter roomAdapter = (RoomCatalogAdapter) adapter;
+                    roomAdapter.setAvailability(roomLevel.getSelectedItemPosition(), checked);
+                    roomAdapter.setSortMode(roomSort.getSelectedItemPosition());
+                    filterRoomCatalog(roomAdapter, search, characteristic,
+                            comparison, characteristicValue);
+                }
+            });
 
             refresh.setOnClickListener(view ->
                     fetchRoomCatalog(status, search, characteristic, comparison, characteristicValue, list, refresh));
@@ -449,7 +833,7 @@ public final class MainActivity extends Activity {
                     connection = (HttpsURLConnection) new URL(ROOM_CATALOG_URL).openConnection();
                     connection.setRequestMethod("GET");
                     connection.setConnectTimeout(10_000);
-                    connection.setReadTimeout(30_000);
+                    connection.setReadTimeout(10_000);
                     connection.setRequestProperty("Accept", "application/json");
                     connection.setRequestProperty("Referer", "https://pixyship.com/");
                     connection.setRequestProperty("Origin", "https://pixyship.com");
@@ -619,21 +1003,99 @@ public final class MainActivity extends Activity {
                 TextView hullNote = new TextView(this);
                 content.addView(hullNote);
 
+                Spinner hullSort = new Spinner(this);
+                hullSort.setAdapter(new ArrayAdapter<>(
+                        this,
+                        android.R.layout.simple_spinner_dropdown_item,
+                        new String[]{"Уровень корпуса ↑", "Уровень корпуса ↓", "Название"}
+                ));
+                content.addView(hullSort);
+                CheckBox showAllHulls = new CheckBox(this);
+                showAllHulls.setText("Показывать все корабли");
+                showAllHulls.setChecked(savedBuilderRoomLevel == 0);
+                content.addView(showAllHulls);
+
                 addHeading(content, "Выбери отсек, затем нажми на пустую клетку");
                 Spinner roomsSpinner = new Spinner(this);
                 JSONArray catalog = readRoomCatalogCache();
                 if (catalog == null) {
                     catalog = readRoomCatalogAsset();
                 }
-                List<JSONObject> roomItems = roomList(catalog);
+                int savedBuilderRoomLevel = getSharedPreferences(PREFERENCES, MODE_PRIVATE)
+                        .getInt(ROOM_SHIP_LEVEL_KEY, 0);
+                List<JSONObject> roomItems = savedBuilderRoomLevel == 0
+                        ? roomList(catalog)
+                        : roomSelectionLabels(catalog, savedBuilderRoomLevel);
+                Spinner builderRoomLevel = new Spinner(this);
+                List<String> builderLevelLabels = new ArrayList<>();
+                builderLevelLabels.add("Все уровни");
+                int builderMaxLevel = maxRoomLevel(catalog);
+                for (int level = 1; level <= Math.max(builderMaxLevel, 20); level++) {
+                    builderLevelLabels.add("Уровень корабля " + level);
+                }
+                builderRoomLevel.setAdapter(new ArrayAdapter<>(
+                        this, android.R.layout.simple_spinner_dropdown_item, builderLevelLabels
+                ));
+                builderRoomLevel.setSelection(savedBuilderRoomLevel);
+                content.addView(builderRoomLevel);
+                CheckBox builderShowAllRooms = new CheckBox(this);
+                builderShowAllRooms.setText("Показывать все версии");
+                builderShowAllRooms.setChecked(savedBuilderRoomLevel == 0);
+                content.addView(builderShowAllRooms);
+                Spinner builderRoomSort = new Spinner(this);
+                builderRoomSort.setAdapter(new ArrayAdapter<>(
+                        this,
+                        android.R.layout.simple_spinner_dropdown_item,
+                        new String[]{
+                                "Мин. уровень корабля ↑",
+                                "Мин. уровень корабля ↓",
+                                "Уровень отсека ↑",
+                                "Уровень отсека ↓",
+                                "Название"
+                        }
+                ));
+                content.addView(builderRoomSort);
                 List<String> roomLabels = new ArrayList<>();
                 for (JSONObject room : roomItems) {
                     roomLabels.add(room.optString("name", "Отсек") + " • " + room.optString("type", "тип не указан"));
                 }
-                roomsSpinner.setAdapter(new ArrayAdapter<>(
+                ArrayAdapter<String> roomLabelAdapter = new ArrayAdapter<>(
                         this, android.R.layout.simple_spinner_dropdown_item, roomLabels
-                ));
+                );
+                roomsSpinner.setAdapter(roomLabelAdapter);
                 content.addView(roomsSpinner);
+                Runnable updateBuilderRooms = () -> {
+                    int level = builderRoomLevel.getSelectedItemPosition();
+                    getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit()
+                            .putInt(ROOM_SHIP_LEVEL_KEY, level).apply();
+                    List<JSONObject> updated = builderShowAllRooms.isChecked() || level == 0
+                            ? roomList(catalog)
+                            : filterRoomVersionsForShipLevel(roomList(catalog), level);
+                    sortRoomItems(updated, builderRoomSort.getSelectedItemPosition());
+                    roomItems.clear();
+                    roomItems.addAll(updated);
+                    roomLabels.clear();
+                    for (JSONObject room : roomItems) {
+                        roomLabels.add(room.optString("name", "Отсек")
+                                + " • " + room.optString("type", "тип не указан"));
+                    }
+                    roomLabelAdapter.notifyDataSetChanged();
+                };
+                android.widget.AdapterView.OnItemSelectedListener rebuildBuilderRooms =
+                        new android.widget.AdapterView.OnItemSelectedListener() {
+                            @Override
+                            public void onItemSelected(android.widget.AdapterView<?> parent,
+                                                       View view, int position, long id) {
+                                updateBuilderRooms.run();
+                            }
+
+                            @Override
+                            public void onNothingSelected(android.widget.AdapterView<?> parent) {
+                            }
+                        };
+                builderRoomLevel.setOnItemSelectedListener(rebuildBuilderRooms);
+                builderRoomSort.setOnItemSelectedListener(rebuildBuilderRooms);
+                builderShowAllRooms.setOnCheckedChangeListener((button, checked) -> updateBuilderRooms.run());
 
                 ShipLayoutView grid = new ShipLayoutView(this);
                 content.addView(grid, new LinearLayout.LayoutParams(
@@ -683,6 +1145,7 @@ public final class MainActivity extends Activity {
                                 + " • ID " + hull.optString("id"));
                     }
                 }
+                sortHullItems(hullItems);
                 hullsSpinner.setAdapter(new ArrayAdapter<>(
                         this, android.R.layout.simple_spinner_dropdown_item, hullLabels
                 ));
@@ -957,7 +1420,7 @@ public final class MainActivity extends Activity {
                         connection = (HttpsURLConnection) new URL(SHIP_CATALOG_URL).openConnection();
                         connection.setRequestMethod("GET");
                         connection.setConnectTimeout(10_000);
-                        connection.setReadTimeout(30_000);
+                        connection.setReadTimeout(10_000);
                         connection.setRequestProperty("Accept", "application/json");
                         connection.setRequestProperty("Referer", "https://pixyship.com/");
                         connection.setRequestProperty("Origin", "https://pixyship.com");
@@ -1006,6 +1469,26 @@ public final class MainActivity extends Activity {
                 }
     }
 
+    private JSONArray cachedForRoomLevel() {
+        JSONArray cached = readRoomCatalogCache();
+        return cached == null ? readRoomCatalogAsset() : cached;
+    }
+
+    private int maxRoomLevel(JSONArray rooms) {
+        int max = 0;
+        if (rooms == null) {
+                return max;
+        }
+        for (int i = 0; i < rooms.length(); i++) {
+                JSONObject room = rooms.optJSONObject(i);
+                if (room != null) {
+                    max = Math.max(max, room.optInt("level", room.optInt("roomUpgradeLevel", 0)));
+                    max = Math.max(max, roomShipRequirement(room));
+                }
+        }
+        return max;
+    }
+
     private static JSONArray parseCatalogMap(byte[] bytes, String catalogKey) throws JSONException {
                 JSONObject root = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
                 Object data = root.has("data") ? root.opt("data") : root;
@@ -1025,6 +1508,210 @@ public final class MainActivity extends Activity {
                     throw new JSONException("Каталог " + catalogKey + " пуст.");
                 }
                 return result;
+    }
+
+    private static String roomFamilyIdentity(JSONObject room) {
+        if (room == null) {
+            return "";
+        }
+        for (String key : new String[]{
+                "roomFamilyIdentity", "room_family_identity", "familyName",
+                "family_name", "short_name"
+        }) {
+            String value = room.optString(key, "").trim();
+            if (!value.isEmpty()) {
+                return value;
+            }
+        }
+        return room.optString("name", room.optString("id", "Без названия")).trim();
+    }
+
+    private static int roomUpgradeLevel(JSONObject room) {
+        if (room == null) {
+            return 0;
+        }
+        for (String key : new String[]{
+                "roomUpgradeLevel", "room_upgrade_level", "upgradeLevel", "upgrade_level", "level"
+        }) {
+            int value = room.optInt(key, 0);
+            if (value > 0) {
+                return value;
+            }
+        }
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("(?i)уров(?:ень|ня)[^0-9]{0,8}(\\d+)")
+                .matcher(room.optString("values", ""));
+        return matcher.find() ? Integer.parseInt(matcher.group(1)) : 0;
+    }
+
+    private static int roomShipRequirement(JSONObject room) {
+        if (room == null) {
+            return 0;
+        }
+        for (String key : new String[]{
+                "roomShipRequirement", "room_ship_requirement", "min_ship_level",
+                "minimum_ship_level", "shipRequirement"
+        }) {
+            int value = room.optInt(key, 0);
+            if (value > 0) {
+                return value;
+            }
+        }
+        String values = room.optString("values", "");
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("(?iu)(?:корабл[^;]*разблокировка[^0-9]{0,20}|уров(?:ень|ня)[^0-9]{0,8})(\\d+)")
+                .matcher(values);
+        return matcher.find() ? Integer.parseInt(matcher.group(1)) : 0;
+    }
+
+    private static List<JSONObject> filterRoomVersionsForShipLevel(
+            List<JSONObject> rooms,
+            int shipLevel
+    ) {
+        if (rooms == null || rooms.isEmpty() || shipLevel <= 0) {
+            return rooms == null ? new ArrayList<>() : new ArrayList<>(rooms);
+        }
+        Map<String, JSONObject> highestByFamily = new HashMap<>();
+        Map<String, Integer> highestLevelByFamily = new HashMap<>();
+        for (JSONObject room : rooms) {
+            if (room == null || roomShipRequirement(room) > shipLevel) {
+                continue;
+            }
+            String family = roomFamilyIdentity(room).toLowerCase(Locale.ROOT);
+            int upgradeLevel = roomUpgradeLevel(room);
+            int current = highestLevelByFamily.getOrDefault(family, -1);
+            if (upgradeLevel >= current) {
+                highestByFamily.put(family, room);
+                highestLevelByFamily.put(family, upgradeLevel);
+            }
+        }
+        List<JSONObject> result = new ArrayList<>(highestByFamily.values());
+        sortRoomItems(result, 0);
+        return result;
+    }
+
+    private static void sortRoomItems(List<JSONObject> rooms, int sortMode) {
+        if (rooms == null) {
+            return;
+        }
+        Comparator<JSONObject> comparator;
+        switch (sortMode) {
+            case 1:
+                comparator = Comparator.comparingInt(MainActivity::roomShipRequirement)
+                        .reversed();
+                break;
+            case 2:
+                comparator = Comparator.comparingInt(MainActivity::roomUpgradeLevel);
+                break;
+            case 3:
+                comparator = Comparator.comparingInt(MainActivity::roomUpgradeLevel).reversed();
+                break;
+            case 4:
+                comparator = Comparator.comparing(
+                        room -> room.optString("name", ""),
+                        String.CASE_INSENSITIVE_ORDER);
+                break;
+            default:
+                comparator = Comparator
+                        .comparingInt(MainActivity::roomShipRequirement)
+                        .thenComparing(room -> room.optString("name", ""),
+                                String.CASE_INSENSITIVE_ORDER);
+                break;
+        }
+        Collections.sort(rooms, comparator);
+    }
+
+    private static List<JSONObject> filterHullItemsForLevel(
+            List<JSONObject> hullItems,
+            int shipLevel,
+            boolean showAll
+    ) {
+        List<JSONObject> result = new ArrayList<>();
+        JSONObject custom = null;
+        if (hullItems == null) {
+            return result;
+        }
+        for (JSONObject hull : hullItems) {
+            if (hull != null && "custom".equals(hull.optString("id"))) {
+                custom = hull;
+            }
+        }
+        if (showAll || shipLevel == 0) {
+            for (JSONObject hull : hullItems) {
+                if (hull != null && !"custom".equals(hull.optString("id"))) {
+                    result.add(hull);
+                }
+            }
+        } else {
+            Map<String, JSONObject> highest = new HashMap<>();
+            for (JSONObject hull : hullItems) {
+                if (hull == null || "custom".equals(hull.optString("id"))) {
+                    continue;
+                }
+                int level = hull.optInt("hullLevel", hull.optInt("level", 0));
+                if (level > shipLevel) {
+                    continue;
+                }
+                String family = hullFamilyName(hull).toLowerCase(Locale.ROOT);
+                JSONObject current = highest.get(family);
+                if (current == null
+                        || level >= current.optInt("hullLevel", current.optInt("level", 0))) {
+                    highest.put(family, hull);
+                }
+            }
+            result.addAll(highest.values());
+        }
+        Collections.sort(result, Comparator
+                .comparingInt(hull -> hull.optInt("hullLevel", hull.optInt("level", 0)))
+                .thenComparing(hull -> hull.optString("name", ""),
+                        String.CASE_INSENSITIVE_ORDER));
+        if (custom != null) {
+            result.add(0, custom);
+        }
+        return result;
+    }
+
+    private static void sortHullItems(List<JSONObject> hullItems) {
+        if (hullItems == null) {
+            return;
+        }
+        JSONObject custom = null;
+        for (JSONObject hull : hullItems) {
+            if (hull != null && "custom".equals(hull.optString("id"))) {
+                custom = hull;
+                break;
+            }
+        }
+        hullItems.removeIf(hull -> hull != null && "custom".equals(hull.optString("id")));
+        Collections.sort(hullItems, Comparator
+                .comparingInt(hull -> hull.optInt("hullLevel",
+                        hull.optInt("level", 0)))
+                .thenComparing(hull -> hull.optString("name", ""),
+                        String.CASE_INSENSITIVE_ORDER));
+        if (custom != null) {
+            hullItems.add(0, custom);
+        }
+    }
+
+    private static String hullFamilyName(JSONObject hull) {
+        if (hull == null) {
+            return "";
+        }
+        for (String key : new String[]{"hullFamilyName", "hull_family_name", "familyName", "family_name"}) {
+            String value = hull.optString(key, "").trim();
+            if (!value.isEmpty()) {
+                return value;
+            }
+        }
+        return hull.optString("name", hull.optString("id", "Корабль"));
+    }
+
+    private static List<JSONObject> roomSelectionLabels(JSONArray rooms, int shipLevel) {
+        List<JSONObject> selected = filterRoomVersionsForShipLevel(roomList(rooms), shipLevel);
+        if (shipLevel == 0) {
+            selected = roomList(rooms);
+        }
+        return selected;
     }
 
     private static List<JSONObject> roomList(JSONArray rooms) {
@@ -1339,12 +2026,18 @@ public final class MainActivity extends Activity {
             private String characteristic = "Любая характеристика";
             private String comparison = "содержит";
             private String characteristicValue = "";
+            private int shipLevel = 0;
+            private boolean showAllVersions = false;
+            private int sortMode = 0;
             private final Filter filter = new Filter() {
                 @Override
                 protected FilterResults performFiltering(CharSequence constraint) {
                     String query = searchText.trim().toLowerCase(Locale.ROOT);
                     List<JSONObject> matches = new ArrayList<>();
-                    for (JSONObject room : source) {
+                    List<JSONObject> filteredSource = showAllVersions
+                            ? new ArrayList<>(source)
+                            : filterRoomVersionsForShipLevel(source, shipLevel);
+                    for (JSONObject room : filteredSource) {
                         String searchable = room.optString("name", "") + " "
                                 + room.optString("short_name", "") + " "
                                 + room.optString("type", "") + " "
@@ -1375,9 +2068,7 @@ public final class MainActivity extends Activity {
                         source.add(room);
                     }
                 }
-                Collections.sort(source, Comparator
-                        .comparing((JSONObject room) -> room.optString("type", ""))
-                        .thenComparing(room -> room.optString("name", "")));
+                sortRoomItems(source, sortMode);
                 visible = new ArrayList<>(source);
             }
 
@@ -1425,6 +2116,19 @@ public final class MainActivity extends Activity {
                 this.characteristic = characteristic;
                 this.comparison = comparison;
                 this.characteristicValue = characteristicValue.trim();
+            }
+
+            void setAvailability(int shipLevel, boolean showAll) {
+                this.shipLevel = shipLevel;
+                this.showAllVersions = showAll || shipLevel == 0;
+                sortRoomItems(source, sortMode);
+                getFilter().filter(searchText);
+            }
+
+            void setSortMode(int mode) {
+                this.sortMode = mode;
+                sortRoomItems(source, sortMode);
+                getFilter().filter(searchText);
             }
 
             private boolean matchesCharacteristic(JSONObject room) {
@@ -1568,10 +2272,7 @@ public final class MainActivity extends Activity {
         }
         StringBuilder text = new StringBuilder("Проверка:\n");
         text.append("Команд: ").append(currentScript.length())
-                .append(" из каталога (")
-                .append(conditionEntries.size()).append(" условий, ")
-                .append(actionEntries.size()).append(" действий).\n")
-                .append("Коды C/A — индексы каталога, не игровые ID. Совместимость команд не доказана.\n");
+                .append(". Совместимость команд не доказана.\n");
         for (String finding : findings) {
             text.append("• ").append(finding).append('\n');
         }
