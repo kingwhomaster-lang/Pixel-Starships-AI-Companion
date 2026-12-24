@@ -6,12 +6,35 @@ android {
     namespace "com.blacklotos0.pixelstarships"
     compileSdk 35
 
+    def releaseStoreFile = System.getenv("ANDROID_RELEASE_STORE_FILE")
+    def releaseStorePassword = System.getenv("ANDROID_RELEASE_STORE_PASSWORD")
+    def releaseKeyAlias = System.getenv("ANDROID_RELEASE_KEY_ALIAS")
+    def releaseKeyPassword = System.getenv("ANDROID_RELEASE_KEY_PASSWORD")
+    if (releaseStoreFile && releaseStorePassword && releaseKeyAlias && releaseKeyPassword) {
+        signingConfigs {
+            release {
+                storeFile file(releaseStoreFile)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
     defaultConfig {
         applicationId "com.blacklotos0.pixelstarships"
         minSdk 26
         targetSdk 35
         versionCode 1
         versionName "0.1.0"
+    }
+
+    buildTypes {
+        release {
+            if (signingConfigs.hasProperty("release")) {
+                signingConfig signingConfigs.release
+            }
+        }
     }
 
     compileOptions {

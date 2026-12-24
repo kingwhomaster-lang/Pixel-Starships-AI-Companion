@@ -136,6 +136,8 @@ public final class MainActivity extends Activity {
         shareScript.setOnClickListener(view -> shareAiScript());
         Button importScript = addButton(page, "Импортировать сценарий");
         importScript.setOnClickListener(view -> importAiScript());
+        Button aiProfiles = addButton(page, "Сценарии ИИ");
+        aiProfiles.setOnClickListener(view -> openAiProfiles());
         loadAiCatalog();
         loadAiScript();
         renderAiScript();
@@ -316,8 +318,16 @@ public final class MainActivity extends Activity {
 
     private void loadAiScript() {
         String profile = activeProfile();
-        String serialized = getSharedPreferences(PROFILE_PREFERENCES, MODE_PRIVATE)
-                .getString(profileKey(profile, "ai_script"), "[]");
+        String activeScriptName = getSharedPreferences(PREFERENCES, MODE_PRIVATE)
+                .getString("ai_active_script_name", "");
+        String serialized;
+        if (!activeScriptName.isEmpty()) {
+            serialized = getSharedPreferences(PREFERENCES, MODE_PRIVATE)
+                    .getString("ai_script_profile:" + activeScriptName, "[]");
+        } else {
+            serialized = getSharedPreferences(PROFILE_PREFERENCES, MODE_PRIVATE)
+                    .getString(profileKey(profile, "ai_script"), "[]");
+        }
         try {
             currentScript = new JSONArray(serialized);
         } catch (JSONException error) {
@@ -477,7 +487,7 @@ public final class MainActivity extends Activity {
                 throw new JSONException("Формат должен содержать список rules.");
             }
             for (int i = 0; i < rules.length(); i++) {
-                if (!rules.opt(i).getClass().equals(JSONObject.class)) {
+                if (rules.optJSONObject(i) == null) {
                     throw new JSONException("Каждое правило должно быть объектом.");
                 }
             }
@@ -490,11 +500,145 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private void openAiProfiles() {
+        SharedPreferences prefs = getSharedPreferences(PREFERENCES, MODE_PRIVATE);
+        String activeName = prefs.getString("ai_active_script_name", "Основной");
+        String namesJson = prefs.getString("ai_script_names", "[\"Основной\"]");
+        JSONArray names;
+        try {
+            names = new JSONArray(namesJson);
+        } catch (JSONException error) {
+            names = new JSONArray();
+            names.put("Основной");
+        }
+        final JSONArray[] finalNames = {names};
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Сценарии ИИ")
+                .setMessage("Активный сценарий: " + activeName)
+                .setItems(toStringArray(names), (ignored, position) -> {
+                    String name = names.optString(position);
+                    try {
+                        currentScript = new JSONArray(prefs.getString(
+                                "ai_script_profile:" + name, "[]"));
+                        prefs.edit().putString("ai_active_script_name", name).apply();
+                        persistAiScript();
+                        renderAiScript();
+                        resultView.setText("Загружен сценарий «" + name + "».");
+                        ignored.dismiss();
+                    } catch (JSONException error) {
+                        resultView.setText("Не удалось загрузить сценарий.");
+                    }
+                })
+                .setPositiveButton("Создать", (ignored, which) -> {
+                    EditText name = new EditText(this);
+                    name.setHint("Название сценария");
+                    new AlertDialog.Builder(this)
+                            .setTitle("Новый сценарий")
+                            .setView(name)
+                            .setPositiveButton("Создать", (createAlert, createWhich) -> {
+                                String value = normalizedProfile(name.getText().toString());
+                                finalNames[0].put(value);
+                                prefs.edit()
+                                        .putString("ai_script_names", finalNames[0].toString())
+                                        .putString("ai_active_script_name", value)
+                                        .putString("ai_script_profile:" + value, "[]")
+                                        .apply();
+                                currentScript = new JSONArray();
+                                persistAiScript();
+                                renderAiScript();
+                            })
+                            .setNegativeButton("Отмена", null)
+                            .show();
+                })
+                .setNeutralButton("Действия", (ignored, which) -> {
+                    new AlertDialog.Builder(this)
+                            .setTitle("Действие со сценарием")
+                            .setItems(new String[]{"Переименовать", "Дублировать", "Удалить"},
+                                    (actionAlert, actionPosition) -> {
+                                        SharedPreferences.Editor editor = prefs.edit();
+                                        if (actionPosition == 0 || actionPosition == 1) {
+                                            EditText newName = new EditText(this);
+                                            newName.setHint(actionPosition == 0
+                                                    ? "Новое название" : "Название копии");
+                                            new AlertDialog.Builder(this)
+                                                    .setTitle(actionPosition == 0
+                                                            ? "Переименовать" : "Дублировать")
+                                                    .setView(newName)
+                                                    .setPositiveButton("Сохранить",
+                                                            (nameAlert, nameWhich) -> {
+                                                                String value = normalizedProfile(
+                                                                        newName.getText().toString());
+                                                                String script = prefs.getString(
+                                                                        "ai_script_profile:" + activeName,
+                                                                        "[]");
+                                                                if (actionPosition == 0) {
+                                                                    for (int i = 0;
+                                                                         i < finalNames[0].length();
+                                                                         i++) {
+                                                                        if (activeName.equals(
+                                                                                finalNames[0].optString(i))) {
+                                                                            try {
+                                                                                finalNames[0].put(i, value);
+                                                                            } catch (JSONException ignoredError) {
+                                                                            }
+                                                                            break;
+                                                                        }
+                                                                    }
+                                                                    editor.remove("ai_script_profile:" + activeName);
+                                                                } else {
+                                                                    finalNames[0].put(value);
+                                                                }
+                                                                editor.putString("ai_script_names",
+                                                                                finalNames[0].toString())
+                                                                        .putString("ai_script_profile:" + value,
+                                                                                script)
+                                                                        .putString("ai_active_script_name",
+                                                                                value)
+                                                                        .apply();
+                                                            })
+                                                    .setNegativeButton("Отмена", null)
+                                                    .show();
+                                        } else {
+                                            editor.remove("ai_script_profile:" + activeName);
+                                            for (int i = 0; i < finalNames[0].length(); i++) {
+                                                if (activeName.equals(finalNames[0].optString(i))) {
+                                                    try {
+                                                        finalNames[0].remove(i);
+                                                    } catch (Exception ignoredRemove) {
+                                                    }
+                                                    break;
+                                                }
+                                            }
+                                            editor.putString("ai_script_names",
+                                                    finalNames[0].toString()).apply();
+                                        }
+                                    })
+                            .show();
+                })
+                .show();
+    }
+
+    private static String[] toStringArray(JSONArray values) {
+        String[] result = new String[values.length()];
+        for (int i = 0; i < values.length(); i++) {
+            result[i] = values.optString(i);
+        }
+        return result;
+    }
+
     private void persistAiScript() {
         getSharedPreferences(PROFILE_PREFERENCES, MODE_PRIVATE)
                 .edit()
                 .putString(profileKey(activeProfile(), "ai_script"), currentScript.toString())
                 .apply();
+        String activeScriptName = getSharedPreferences(PREFERENCES, MODE_PRIVATE)
+                .getString("ai_active_script_name", "");
+        if (!activeScriptName.isEmpty()) {
+            getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit()
+                    .putString("ai_script_profile:" + activeScriptName,
+                            currentScript.toString())
+                    .apply();
+        }
     }
 
     private String currentScriptKey() {
@@ -659,6 +803,32 @@ public final class MainActivity extends Activity {
         return false;
     }
 
+    private void compareRoomItems(RoomCatalogAdapter adapter) {
+        if (adapter == null || adapter.getCount() < 2) {
+            resultView.setText("Для сравнения нужны два отсека.");
+            return;
+        }
+        JSONObject a = adapter.getItem(0);
+        JSONObject b = adapter.getItem(1);
+        String[] fields = {
+                "Энергия", "Генерация энергии", "Прочность", "Защита",
+                "Вместимость", "Урон отсеку", "Урон корпусу", "Урон щиту"
+        };
+        StringBuilder table = new StringBuilder();
+        table.append("Параметр | Значение A | Значение B\n");
+        for (String field : fields) {
+            String valueA = roomCharacteristic(a, field);
+            String valueB = roomCharacteristic(b, field);
+            table.append(field).append(" | ").append(valueA.isEmpty() ? "—" : valueA)
+                    .append(" | ").append(valueB.isEmpty() ? "—" : valueB).append('\n');
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(a.optString("name") + " / " + b.optString("name"))
+                .setMessage(table.toString())
+                .setPositiveButton("Закрыть", null)
+                .show();
+    }
+
     private void openRoomCatalog() {
             AlertDialog dialog = new AlertDialog.Builder(this)
                     .setTitle("Каталог отсеков")
@@ -738,6 +908,12 @@ public final class MainActivity extends Activity {
             characteristicValue.setHint("значение");
             characteristicFilter.addView(characteristicValue, new LinearLayout.LayoutParams(0, dp(52), 2));
             content.addView(characteristicFilter);
+            CheckBox onlyFavorites = new CheckBox(this);
+            onlyFavorites.setText("Только избранное");
+            content.addView(onlyFavorites);
+            Button compareRooms = new Button(this);
+            compareRooms.setText("Сравнить");
+            content.addView(compareRooms);
 
             ListView list = new ListView(this);
             content.addView(list, new LinearLayout.LayoutParams(
@@ -810,6 +986,18 @@ public final class MainActivity extends Activity {
                             comparison, characteristicValue);
                 }
             });
+            onlyFavorites.setOnCheckedChangeListener((button, checked) -> {
+                Object adapter = list.getAdapter();
+                if (adapter instanceof RoomCatalogAdapter) {
+                    ((RoomCatalogAdapter) adapter).setOnlyFavorites(checked);
+                }
+            });
+            compareRooms.setOnClickListener(view -> {
+                Object adapter = list.getAdapter();
+                if (adapter instanceof RoomCatalogAdapter) {
+                    compareRoomItems((RoomCatalogAdapter) adapter);
+                }
+            });
 
             refresh.setOnClickListener(view ->
                     fetchRoomCatalog(status, search, characteristic, comparison, characteristicValue, list, refresh));
@@ -863,8 +1051,8 @@ public final class MainActivity extends Activity {
                         if (available != null) {
                             attachRoomCatalog(available, search, characteristic, comparison, characteristicValue, list);
                         }
-                        status.setText("Не удалось обновить каталог: " + error.getMessage()
-                                + "\nПоказан локальный снимок или последняя загруженная версия.");
+                        status.setText("Сеть недоступна. Показан локальный каталог. "
+                                + "Нажмите «Обновить» для повторной загрузки.");
                         refresh.setEnabled(true);
                     });
                 } finally {
@@ -945,12 +1133,26 @@ public final class MainActivity extends Activity {
                 JSONObject room = currentAdapter instanceof RoomCatalogAdapter
                         ? ((RoomCatalogAdapter) currentAdapter).getItem(position) : null;
                 if (room != null) {
+                    String roomId = room.optString("id", room.optString("name", ""));
+                    addRecent("rooms", roomId);
                     new AlertDialog.Builder(this)
                             .setTitle(room.optString("name", "Отсек"))
                             .setMessage(formatRoomDetails(room))
                             .setPositiveButton("Закрыть", (ignored, which) -> ignored.dismiss())
                             .show();
                 }
+            });
+            list.setOnItemLongClickListener((parent, view, position, id) -> {
+                Object currentAdapter = list.getAdapter();
+                JSONObject room = currentAdapter instanceof RoomCatalogAdapter
+                        ? ((RoomCatalogAdapter) currentAdapter).getItem(position) : null;
+                if (room != null) {
+                    String roomId = room.optString("id", room.optString("name", ""));
+                    toggleFavorite("rooms", roomId);
+                    ((BaseAdapter) currentAdapter).notifyDataSetChanged();
+                    return true;
+                }
+                return false;
             });
         }
 
@@ -1105,6 +1307,26 @@ public final class MainActivity extends Activity {
                 TextView builderStatus = new TextView(this);
                 builderStatus.setText("Схема хранится локально отдельно для выбранного профиля.");
                 content.addView(builderStatus);
+                Button recommendRooms = addButton(content, "Рекомендовать отсек");
+                recommendRooms.setOnClickListener(view -> {
+                    int level = builderRoomLevel.getSelectedItemPosition();
+                    if (level == 0) {
+                        level = savedBuilderRoomLevel;
+                    }
+                    List<JSONObject> available = level == 0
+                            ? roomItems
+                            : filterRoomVersionsForShipLevel(roomItems, level);
+                    if (available.isEmpty()) {
+                        builderStatus.setText("Приблизительная оценка: для этого уровня подходящих отсеков нет.");
+                        return;
+                    }
+                    JSONObject recommended = available.get(0);
+                    int[] dimensions = roomDimensions(recommended);
+                    builderStatus.setText("Приблизительная оценка для уровня " + level
+                            + ": рекомендуемый отсек «" + recommended.optString("name")
+                            + "», размер " + dimensions[0] + "×" + dimensions[1]
+                            + ". Пользователь применяет результат сам.");
+                });
 
                 Spinner savedShips = new Spinner(this);
                 content.addView(savedShips);
@@ -1450,9 +1672,8 @@ public final class MainActivity extends Activity {
                             status.setText("Список корпусов PixyShip обновлён. Макеты сохраняются локально по профилям.");
                         });
                     } catch (Exception error) {
-                        runOnUiThread(() -> status.setText("Корпуса PixyShip недоступны: "
-                                + error.getMessage()
-                                + ". Можно использовать свободную сетку либо ранее сохранённый макет."));
+                        runOnUiThread(() -> status.setText("Сеть недоступна. Используются сохранённые "
+                                + "корпуса или свободная сетка."));
                     } finally {
                         if (connection != null) {
                             connection.disconnect();
@@ -2029,6 +2250,7 @@ public final class MainActivity extends Activity {
             private int shipLevel = 0;
             private boolean showAllVersions = false;
             private int sortMode = 0;
+            private boolean onlyFavorites = false;
             private final Filter filter = new Filter() {
                 @Override
                 protected FilterResults performFiltering(CharSequence constraint) {
@@ -2038,6 +2260,12 @@ public final class MainActivity extends Activity {
                             ? new ArrayList<>(source)
                             : filterRoomVersionsForShipLevel(source, shipLevel);
                     for (JSONObject room : filteredSource) {
+                        if (onlyFavorites) {
+                            String roomId = room.optString("id", room.optString("name", ""));
+                            if (!favoriteIds("rooms").contains(roomId)) {
+                                continue;
+                            }
+                        }
                         String searchable = room.optString("name", "") + " "
                                 + room.optString("short_name", "") + " "
                                 + room.optString("type", "") + " "
@@ -2093,7 +2321,9 @@ public final class MainActivity extends Activity {
                         ? (TextView) convertView
                         : new TextView(MainActivity.this);
                 JSONObject room = getItem(position);
-                row.setText(room.optString("name", "Отсек")
+                String roomId = room.optString("id", room.optString("name", ""));
+                String prefix = favoriteIds("rooms").contains(roomId) ? "★ " : "☆ ";
+                row.setText(prefix + room.optString("name", "Отсек")
                         + "  •  " + room.optString("type", "тип не указан")
                         + "  •  ID " + room.optString("id", "?"));
                 row.setTextSize(15);
@@ -2128,6 +2358,11 @@ public final class MainActivity extends Activity {
             void setSortMode(int mode) {
                 this.sortMode = mode;
                 sortRoomItems(source, sortMode);
+                getFilter().filter(searchText);
+            }
+
+            void setOnlyFavorites(boolean onlyFavorites) {
+                this.onlyFavorites = onlyFavorites;
                 getFilter().filter(searchText);
             }
 
