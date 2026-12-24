@@ -50,6 +50,7 @@ import java.util.Set;
 import java.util.HashSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 import org.json.JSONException;
 
 public final class MainActivity extends Activity {
@@ -1306,14 +1307,14 @@ public final class MainActivity extends Activity {
 
                 addHeading(content, "Выбери отсек, затем нажми на пустую клетку");
                 Spinner roomsSpinner = new Spinner(this);
-                final JSONArray catalog = cachedForRoomLevel();
+                final JSONArray[] catalog = {cachedForRoomLevel()};
                 List<JSONObject> roomItems = savedBuilderRoomLevel == 0
-                        ? roomList(catalog)
-                        : roomSelectionLabels(catalog, savedBuilderRoomLevel);
+                        ? roomList(catalog[0])
+                        : roomSelectionLabels(catalog[0], savedBuilderRoomLevel);
                 Spinner builderRoomLevel = new Spinner(this);
                 List<String> builderLevelLabels = new ArrayList<>();
                 builderLevelLabels.add("Все уровни");
-                int builderMaxLevel = maxRoomLevel(catalog);
+                int builderMaxLevel = maxRoomLevel(catalog[0]);
                 for (int level = 1; level <= Math.max(builderMaxLevel, 20); level++) {
                     builderLevelLabels.add("Уровень корабля " + level);
                 }
@@ -1353,8 +1354,8 @@ public final class MainActivity extends Activity {
                     getSharedPreferences(PREFERENCES, MODE_PRIVATE).edit()
                             .putInt(ROOM_SHIP_LEVEL_KEY, level).apply();
                     List<JSONObject> updated = builderShowAllRooms.isChecked() || level == 0
-                            ? roomList(catalog)
-                            : filterRoomVersionsForShipLevel(roomList(catalog), level);
+                            ? roomList(catalog[0])
+                            : filterRoomVersionsForShipLevel(roomList(catalog[0]), level);
                     sortRoomItems(updated, builderRoomSort.getSelectedItemPosition());
                     roomItems.clear();
                     roomItems.addAll(updated);
@@ -1694,7 +1695,7 @@ public final class MainActivity extends Activity {
                     columns.setText(String.valueOf(saved.optInt("columns", 10)));
                     rows.setText(String.valueOf(saved.optInt("rows", 8)));
                     placements[0] = copyArray(saved.optJSONArray("rooms"));
-                    applyRoomSprites(placements[0], roomList(catalog));
+                    applyRoomSprites(placements[0], roomList(catalog[0]));
                     gridSize[0] = Math.max(1, saved.optInt("columns", 10));
                     gridSize[1] = Math.max(1, saved.optInt("rows", 8));
                     String savedMask = saved.optString("mask", "");
@@ -1759,6 +1760,62 @@ public final class MainActivity extends Activity {
                     builderStatus.setText("Сохранение удалено из профиля «" + profileName + "».");
                 });
                 fetchShipCatalog(hullItems, refreshHullItems, builderStatus);
+                if (!hasRoomSprites(catalog[0])) {
+                    fetchRoomCatalogForBuilder(builderStatus, onlineCatalog -> {
+                        catalog[0] = onlineCatalog;
+                        updateBuilderRooms.run();
+                        applyRoomSprites(placements[0], roomList(onlineCatalog));
+                        grid.setLayout(gridSize[0], gridSize[1],
+                                selectedMask[0], placements[0]);
+                        builderStatus.setText("Текстуры отсеков загружены из PixyShip.");
+                    });
+                }
+    }
+
+    private static boolean hasRoomSprites(JSONArray rooms) {
+        if (rooms == null) {
+            return false;
+        }
+        for (int i = 0; i < rooms.length(); i++) {
+            JSONObject room = rooms.optJSONObject(i);
+            if (room != null && room.optJSONObject("sprite") != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void fetchRoomCatalogForBuilder(
+            TextView status,
+            Consumer<JSONArray> onLoaded
+    ) {
+        executor.execute(() -> {
+            HttpsURLConnection connection = null;
+            try {
+                connection = (HttpsURLConnection) new URL(ROOM_CATALOG_URL).openConnection();
+                connection.setRequestMethod("GET");
+                connection.setConnectTimeout(10_000);
+                connection.setReadTimeout(10_000);
+                connection.setRequestProperty("Accept", "application/json");
+                connection.setRequestProperty("Referer", "https://pixyship.com/");
+                connection.setRequestProperty("Origin", "https://pixyship.com");
+                int responseCode = connection.getResponseCode();
+                if (responseCode < 200 || responseCode >= 300) {
+                    throw new IllegalStateException("PixyShip вернул HTTP " + responseCode + ".");
+                }
+                byte[] response = readBounded(connection.getInputStream(), MAX_ROOM_CATALOG_BYTES);
+                JSONArray rooms = parseRoomCatalog(response);
+                persistRoomCatalog(response);
+                runOnUiThread(() -> onLoaded.accept(rooms));
+            } catch (Exception error) {
+                runOnUiThread(() -> status.setText(
+                        "Онлайн-текстуры недоступны; показаны офлайн-варианты."));
+            } finally {
+                if (connection != null) {
+                    connection.disconnect();
+                }
+            }
+        });
     }
 
     private void fetchShipCatalog(
@@ -2156,18 +2213,35 @@ public final class MainActivity extends Activity {
                 continue;
             }
             String roomId = placement.optString("id", "");
+            JSONObject matchingRoom = null;
             for (JSONObject room : catalog) {
                 if (roomId.equals(room.optString("id", ""))) {
-                    JSONObject sprite = room.optJSONObject("sprite");
-                    if (sprite != null) {
-                        try {
-                            placement.put("sprite", new JSONObject(sprite.toString()));
-                        } catch (JSONException error) {
-                            throw new IllegalStateException(
-                                    "Не удалось восстановить текстуру отсека.", error);
-                        }
-                    }
+                    matchingRoom = room;
                     break;
+                }
+            }
+            if (matchingRoom == null) {
+                String name = placement.optString("name", "");
+                int width = placement.optInt("width", 1);
+                int height = placement.optInt("height", 1);
+                for (JSONObject room : catalog) {
+                    if (!name.equalsIgnoreCase(room.optString("name", ""))) {
+                        continue;
+                    }
+                    int[] dimensions = roomDimensions(room);
+                    if (dimensions[0] == width && dimensions[1] == height) {
+                        matchingRoom = room;
+                        break;
+                    }
+                }
+            }
+            JSONObject sprite = matchingRoom == null ? null : matchingRoom.optJSONObject("sprite");
+            if (sprite != null) {
+                try {
+                    placement.put("sprite", new JSONObject(sprite.toString()));
+                } catch (JSONException error) {
+                    throw new IllegalStateException(
+                            "Не удалось восстановить текстуру отсека.", error);
                 }
             }
         }

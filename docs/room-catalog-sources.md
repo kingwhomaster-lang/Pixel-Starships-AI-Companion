@@ -15,8 +15,10 @@ the editor uses a free rectangular grid.
 When a PixyShip room record includes sprite atlas coordinates, the layout editor
 loads the corresponding official Pixel Starships atlas over HTTPS, crops that
 sprite, and scales it to the room's recorded grid width and height. Atlases are
-cached in private app storage; rooms without sprite metadata keep the editor's
-original vector fallback.
+cached in private app storage. Opening the editor refreshes the room catalog if
+the available records do not include sprite metadata, then applies matching
+sprites to rooms already placed in a saved layout. Rooms without sprite
+metadata keep the editor's original vector fallback.
 
 The editor is an independent implementation of a grid-based layout workflow.
 It does not include Pixel Prestige's source code or graphics, and its saved
