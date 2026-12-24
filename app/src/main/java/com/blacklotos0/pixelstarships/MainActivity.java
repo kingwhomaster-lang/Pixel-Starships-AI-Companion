@@ -1341,8 +1341,8 @@ public final class MainActivity extends Activity {
 
                 JSONArray[] placements = {new JSONArray()};
                 List<JSONObject> hullItems = new ArrayList<>();
+                List<JSONObject> visibleHullItems = new ArrayList<>();
                 List<String> hullLabels = new ArrayList<>();
-                hullLabels.add("Свободная сетка (геометрия корпуса неизвестна)");
                 JSONObject customHull = new JSONObject();
                 try {
                     customHull.put("id", "custom");
@@ -1361,23 +1361,26 @@ public final class MainActivity extends Activity {
                             continue;
                         }
                         hullItems.add(hull);
-                        hullLabels.add(hull.optString("name", "Корпус")
-                                + " • ур. " + hull.optInt("level", 1)
-                                + " • ID " + hull.optString("id"));
                     }
                 }
-                sortHullItems(hullItems);
-                hullsSpinner.setAdapter(new ArrayAdapter<>(
-                        this, android.R.layout.simple_spinner_dropdown_item, hullLabels
-                ));
+                Runnable refreshHullItems = () -> refreshHullSpinner(
+                        hullsSpinner,
+                        hullItems,
+                        visibleHullItems,
+                        hullLabels,
+                        builderRoomLevel.getSelectedItemPosition(),
+                        showAllHulls.isChecked(),
+                        hullSort.getSelectedItemPosition()
+                );
+                refreshHullItems.run();
 
-                final JSONObject[] selectedHull = {hullItems.get(0)};
+                final JSONObject[] selectedHull = {visibleHullItems.get(0)};
                 final String[] selectedMask = {""};
                 final int[] gridSize = {10, 8};
                 Runnable updateGrid = () -> {
                     int hullPosition = hullsSpinner.getSelectedItemPosition();
-                    selectedHull[0] = hullPosition >= 0 && hullPosition < hullItems.size()
-                            ? hullItems.get(hullPosition) : hullItems.get(0);
+                    selectedHull[0] = hullPosition >= 0 && hullPosition < visibleHullItems.size()
+                            ? visibleHullItems.get(hullPosition) : visibleHullItems.get(0);
                     if (selectedHull[0] != null && !"custom".equals(selectedHull[0].optString("id"))) {
                         gridSize[0] = Math.max(1, selectedHull[0].optInt("columns", 10));
                         gridSize[1] = Math.max(1, selectedHull[0].optInt("rows", 8));
@@ -1407,6 +1410,30 @@ public final class MainActivity extends Activity {
                     @Override
                     public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
                         updateGrid.run();
+                    }
+
+                    @Override
+                    public void onNothingSelected(android.widget.AdapterView<?> parent) {
+                    }
+                });
+                hullSort.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+                    @Override
+                    public void onItemSelected(android.widget.AdapterView<?> parent,
+                                               View view, int position, long id) {
+                        refreshHullItems.run();
+                    }
+
+                    @Override
+                    public void onNothingSelected(android.widget.AdapterView<?> parent) {
+                    }
+                });
+                showAllHulls.setOnCheckedChangeListener((button, checked) -> refreshHullItems.run());
+                builderRoomLevel.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+                    @Override
+                    public void onItemSelected(android.widget.AdapterView<?> parent,
+                                               View view, int position, long id) {
+                        updateBuilderRooms.run();
+                        refreshHullItems.run();
                     }
 
                     @Override
@@ -1626,13 +1653,12 @@ public final class MainActivity extends Activity {
                     updateSavedShips.run();
                     builderStatus.setText("Сохранение удалено из профиля «" + profileName + "».");
                 });
-                fetchShipCatalog(hullsSpinner, hullItems, hullLabels, builderStatus);
+                fetchShipCatalog(hullItems, builderStatus, refreshHullItems);
     }
 
     private void fetchShipCatalog(
-                    Spinner spinner,
                     List<JSONObject> hullItems,
-                    List<String> hullLabels,
+                    Runnable refreshHullItems,
                     TextView status
     ) {
                 executor.execute(() -> {
@@ -1658,16 +1684,11 @@ public final class MainActivity extends Activity {
                         runOnUiThread(() -> {
                             for (int i = 0; i < ships.length(); i++) {
                                 JSONObject hull = ships.optJSONObject(i);
-                                if (hull != null && !hullItems.contains(hull)) {
+                                if (hull != null && !containsHullId(hullItems, hull)) {
                                     hullItems.add(hull);
-                                    hullLabels.add(hull.optString("name", "Корпус")
-                                            + " • ур. " + hull.optInt("level", 1)
-                                            + " • ID " + hull.optString("id"));
                                 }
                             }
-                            spinner.setAdapter(new ArrayAdapter<>(
-                                    this, android.R.layout.simple_spinner_dropdown_item, hullLabels
-                            ));
+                            refreshHullItems.run();
                             status.setText("Список корпусов PixyShip обновлён. Макеты сохраняются локально по профилям.");
                         });
                     } catch (Exception error) {
@@ -1868,31 +1889,31 @@ public final class MainActivity extends Activity {
                 if (hull == null || "custom".equals(hull.optString("id"))) {
                     continue;
                 }
-                int level = hull.optInt("hullLevel", hull.optInt("level", 0));
+                int level = hullLevel(hull);
                 if (level > shipLevel) {
                     continue;
                 }
                 String family = hullFamilyName(hull).toLowerCase(Locale.ROOT);
                 JSONObject current = highest.get(family);
                 if (current == null
-                        || level >= current.optInt("hullLevel", current.optInt("level", 0))) {
+                        || level >= hullLevel(current)) {
                     highest.put(family, hull);
                 }
             }
             result.addAll(highest.values());
         }
-        Collections.sort(result, Comparator
-                .comparingInt((JSONObject hull) ->
-                        hull.optInt("hullLevel", hull.optInt("level", 0)))
-                .thenComparing((JSONObject hull) -> hull.optString("name", ""),
-                        String.CASE_INSENSITIVE_ORDER));
         if (custom != null) {
             result.add(0, custom);
         }
         return result;
     }
 
-    private static void sortHullItems(List<JSONObject> hullItems) {
+    private static int hullLevel(JSONObject hull) {
+        return hull.optInt("hullLevel", hull.optInt("hull_level",
+                hull.optInt("level", hull.optInt("hulllevel", 0))));
+    }
+
+    private static void sortHullItems(List<JSONObject> hullItems, int sortMode) {
         if (hullItems == null) {
             return;
         }
@@ -1904,13 +1925,75 @@ public final class MainActivity extends Activity {
             }
         }
         hullItems.removeIf(hull -> hull != null && "custom".equals(hull.optString("id")));
-        Collections.sort(hullItems, Comparator
-                .comparingInt((JSONObject hull) -> hull.optInt("hullLevel",
-                        hull.optInt("level", 0)))
-                .thenComparing((JSONObject hull) -> hull.optString("name", ""),
-                        String.CASE_INSENSITIVE_ORDER));
+        Comparator<JSONObject> comparator;
+        if (sortMode == 1) {
+            comparator = Comparator.comparingInt(MainActivity::hullLevel).reversed()
+                    .thenComparing(hull -> hull.optString("name", ""),
+                            String.CASE_INSENSITIVE_ORDER);
+        } else if (sortMode == 2) {
+            comparator = Comparator.comparing(
+                    hull -> hull.optString("name", ""),
+                    String.CASE_INSENSITIVE_ORDER);
+        } else {
+            comparator = Comparator.comparingInt(MainActivity::hullLevel)
+                    .thenComparing(hull -> hull.optString("name", ""),
+                            String.CASE_INSENSITIVE_ORDER);
+        }
+        Collections.sort(hullItems, comparator);
         if (custom != null) {
             hullItems.add(0, custom);
+        }
+    }
+
+    private static boolean containsHullId(List<JSONObject> hullItems, JSONObject candidate) {
+        String candidateId = candidate.optString("id", "");
+        for (JSONObject hull : hullItems) {
+            if (hull != null && candidateId.equals(hull.optString("id", ""))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void refreshHullSpinner(
+            Spinner spinner,
+            List<JSONObject> allHulls,
+            List<JSONObject> visibleHulls,
+            List<String> labels,
+            int shipLevel,
+            boolean showAll,
+            int sortMode
+    ) {
+        String selectedHullId = "";
+        int previousPosition = spinner.getSelectedItemPosition();
+        if (previousPosition >= 0 && previousPosition < visibleHulls.size()) {
+            selectedHullId = visibleHulls.get(previousPosition).optString("id", "");
+        }
+        visibleHulls.clear();
+        visibleHulls.addAll(filterHullItemsForLevel(allHulls, shipLevel, showAll));
+        sortHullItems(visibleHulls, sortMode);
+        labels.clear();
+        int selectedPosition = 0;
+        for (int i = 0; i < visibleHulls.size(); i++) {
+            JSONObject hull = visibleHulls.get(i);
+            if ("custom".equals(hull.optString("id"))) {
+                labels.add("Свободная сетка (геометрия корпуса неизвестна)");
+            } else {
+                labels.add(hull.optString("name", "Корпус")
+                        + " • ур. " + hullLevel(hull));
+            }
+            if (!selectedHullId.isEmpty()
+                    && selectedHullId.equals(hull.optString("id", ""))) {
+                selectedPosition = i;
+            }
+        }
+        spinner.setAdapter(new ArrayAdapter<>(
+                spinner.getContext(),
+                android.R.layout.simple_spinner_dropdown_item,
+                labels
+        ));
+        if (!visibleHulls.isEmpty()) {
+            spinner.setSelection(selectedPosition);
         }
     }
 
