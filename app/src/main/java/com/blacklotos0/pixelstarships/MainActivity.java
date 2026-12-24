@@ -1205,6 +1205,9 @@ public final class MainActivity extends Activity {
                 TextView hullNote = new TextView(this);
                 content.addView(hullNote);
 
+                int savedBuilderRoomLevel = getSharedPreferences(PREFERENCES, MODE_PRIVATE)
+                        .getInt(ROOM_SHIP_LEVEL_KEY, 0);
+
                 Spinner hullSort = new Spinner(this);
                 hullSort.setAdapter(new ArrayAdapter<>(
                         this,
@@ -1223,8 +1226,6 @@ public final class MainActivity extends Activity {
                 if (catalog == null) {
                     catalog = readRoomCatalogAsset();
                 }
-                int savedBuilderRoomLevel = getSharedPreferences(PREFERENCES, MODE_PRIVATE)
-                        .getInt(ROOM_SHIP_LEVEL_KEY, 0);
                 List<JSONObject> roomItems = savedBuilderRoomLevel == 0
                         ? roomList(catalog)
                         : roomSelectionLabels(catalog, savedBuilderRoomLevel);
@@ -1883,8 +1884,9 @@ public final class MainActivity extends Activity {
             result.addAll(highest.values());
         }
         Collections.sort(result, Comparator
-                .comparingInt(hull -> hull.optInt("hullLevel", hull.optInt("level", 0)))
-                .thenComparing(hull -> hull.optString("name", ""),
+                .comparingInt((JSONObject hull) ->
+                        hull.optInt("hullLevel", hull.optInt("level", 0)))
+                .thenComparing((JSONObject hull) -> hull.optString("name", ""),
                         String.CASE_INSENSITIVE_ORDER));
         if (custom != null) {
             result.add(0, custom);
@@ -1905,9 +1907,9 @@ public final class MainActivity extends Activity {
         }
         hullItems.removeIf(hull -> hull != null && "custom".equals(hull.optString("id")));
         Collections.sort(hullItems, Comparator
-                .comparingInt(hull -> hull.optInt("hullLevel",
+                .comparingInt((JSONObject hull) -> hull.optInt("hullLevel",
                         hull.optInt("level", 0)))
-                .thenComparing(hull -> hull.optString("name", ""),
+                .thenComparing((JSONObject hull) -> hull.optString("name", ""),
                         String.CASE_INSENSITIVE_ORDER));
         if (custom != null) {
             hullItems.add(0, custom);
