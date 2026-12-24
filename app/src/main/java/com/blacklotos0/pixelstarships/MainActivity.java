@@ -947,8 +947,10 @@ public final class MainActivity extends Activity {
         List<String> teamLabels = new ArrayList<>();
         teamLabels.add("Любая команда");
         JSONArray charactersForFilters = CharacterCatalog.read(this);
-        java.util.SortedSet<String> rarityValues = new java.util.TreeSet<>(Locale.ROOT);
-        java.util.SortedSet<String> teamValues = new java.util.TreeSet<>(Locale.ROOT);
+        java.util.SortedSet<String> rarityValues =
+                new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        java.util.SortedSet<String> teamValues =
+                new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         for (int i = 0; i < charactersForFilters.length(); i++) {
             JSONObject character = charactersForFilters.optJSONObject(i);
             if (character == null) {
@@ -3394,7 +3396,7 @@ public final class MainActivity extends Activity {
                 }
                 String text = TesseractOcr.recognize(this, bitmap);
                 bitmap.recycle();
-                JSONObject extractedFields = TesseractOcr.parseFields(text);
+                JSONObject extractedFields = TesseractOcr.parseFields(this, text);
                 runOnUiThread(() -> {
                     extractionSummaryView.setText(
                             "Tesseract распознал текст. Проверьте JSON: OCR может ошибаться."
