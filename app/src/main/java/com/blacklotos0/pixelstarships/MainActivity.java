@@ -174,7 +174,7 @@ public final class MainActivity extends Activity {
         Button saveButton = addButton(page, "Сохранить результат боя");
         saveButton.setOnClickListener(view -> saveBattle());
 
-        addHeading(page, "Локальный анализ фото через Tesseract");
+        addHeading(page, "Локальный анализ фото через Tesseract4Android");
         addText(page, "Распознавание выполняется на устройстве; исходный скриншот не сохраняется и не отправляется.");
         Button imageButton = addButton(page, "Выбрать скриншот");
         imageButton.setOnClickListener(view -> chooseScreenshot());
@@ -3399,7 +3399,7 @@ public final class MainActivity extends Activity {
                 JSONObject extractedFields = TesseractOcr.parseFields(this, text);
                 runOnUiThread(() -> {
                     extractionSummaryView.setText(
-                            "Tesseract распознал текст. Проверьте JSON: OCR может ошибаться."
+                            "Tesseract4Android распознал текст. Проверьте JSON: OCR может ошибаться."
                     );
                     extractedFieldsInput.setText(extractedFields.toString());
                     extractionReviewPanel.setVisibility(View.VISIBLE);

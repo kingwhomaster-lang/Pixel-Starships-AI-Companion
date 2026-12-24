@@ -25,8 +25,8 @@ android {
         applicationId "com.blacklotos0.pixelstarships"
         minSdk 26
         targetSdk 35
-        versionCode 8
-        versionName "1.0.9"
+        versionCode 9
+        versionName "1.0.10"
     }
 
     buildTypes {
@@ -45,5 +45,5 @@ android {
 
 dependencies {
     implementation project(":core")
-    implementation "com.rmtheis:tess-two:9.1.0"
+    implementation "cz.adaptech.tesseract4android:tesseract4android:4.9.0"
 }
