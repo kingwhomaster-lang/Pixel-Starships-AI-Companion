@@ -12,6 +12,12 @@ ships API, caching responses in private app storage. Hull masks and dimensions
 are enforced only when those records provide them. Without a verified mask,
 the editor uses a free rectangular grid.
 
+When a PixyShip room record includes sprite atlas coordinates, the layout editor
+loads the corresponding official Pixel Starships atlas over HTTPS, crops that
+sprite, and scales it to the room's recorded grid width and height. Atlases are
+cached in private app storage; rooms without sprite metadata keep the editor's
+original vector fallback.
+
 The editor is an independent implementation of a grid-based layout workflow.
 It does not include Pixel Prestige's source code or graphics, and its saved
 layouts remain local to the app profile; it does not import from or export to

@@ -412,22 +412,37 @@ final class ShipLayoutView extends View {
 
     private SpriteAtlas loadSpriteAtlas(String source) {
         String cacheName = "room_sprite_" + source + ".png";
+        byte[] bytes = null;
         try {
-            byte[] bytes;
             try (InputStream cached = getContext().openFileInput(cacheName)) {
                 bytes = readBounded(cached);
             } catch (FileNotFoundException missing) {
-                bytes = downloadSpriteAtlas(source);
-                if (bytes == null) {
-                    return null;
-                }
-                try (FileOutputStream output = getContext().openFileOutput(
-                        cacheName, Context.MODE_PRIVATE)) {
-                    output.write(bytes);
-                    output.getFD().sync();
-                }
+            } catch (Exception invalidCache) {
+                getContext().deleteFile(cacheName);
             }
-            return decodeSpriteAtlas(bytes);
+            if (bytes != null) {
+                SpriteAtlas cachedAtlas = decodeSpriteAtlas(bytes);
+                if (cachedAtlas != null) {
+                    return cachedAtlas;
+                }
+                getContext().deleteFile(cacheName);
+            }
+            bytes = downloadSpriteAtlas(source);
+            if (bytes == null) {
+                return null;
+            }
+            SpriteAtlas atlas = decodeSpriteAtlas(bytes);
+            if (atlas == null) {
+                return null;
+            }
+            try (FileOutputStream output = getContext().openFileOutput(
+                    cacheName, Context.MODE_PRIVATE)) {
+                output.write(bytes);
+                output.getFD().sync();
+            } catch (Exception cacheError) {
+                android.util.Log.w("ShipLayoutView", "Unable to cache room sprite atlas.", cacheError);
+            }
+            return atlas;
         } catch (Exception ignored) {
             return null;
         }
