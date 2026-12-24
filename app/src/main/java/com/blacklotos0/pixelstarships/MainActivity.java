@@ -1653,7 +1653,7 @@ public final class MainActivity extends Activity {
                     updateSavedShips.run();
                     builderStatus.setText("Сохранение удалено из профиля «" + profileName + "».");
                 });
-                fetchShipCatalog(hullItems, builderStatus, refreshHullItems);
+                fetchShipCatalog(hullItems, refreshHullItems, builderStatus);
     }
 
     private void fetchShipCatalog(
