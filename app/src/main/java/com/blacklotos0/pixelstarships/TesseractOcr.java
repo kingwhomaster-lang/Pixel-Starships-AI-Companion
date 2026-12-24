@@ -2,6 +2,7 @@ package com.blacklotos0.pixelstarships;
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.Matrix;
 
 import com.googlecode.tesseract.android.TessBaseAPI;
 
@@ -18,10 +19,20 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 final class TesseractOcr {
+    static final class Recognition {
+        final String text;
+        final int confidence;
+
+        Recognition(String text, int confidence) {
+            this.text = text;
+            this.confidence = confidence;
+        }
+    }
+
     private TesseractOcr() {
     }
 
-    static String recognize(Context context, Bitmap bitmap) throws Exception {
+    static Recognition recognize(Context context, Bitmap bitmap) throws Exception {
         File tessdata = new File(context.getFilesDir(), "tesseract/tessdata");
         if (!tessdata.isDirectory() && !tessdata.mkdirs()) {
             throw new IllegalStateException("Не удалось создать каталог языковых данных Tesseract.");
@@ -30,17 +41,67 @@ final class TesseractOcr {
         copyLanguage(context, tessdata, "rus");
 
         TessBaseAPI api = new TessBaseAPI();
+        Bitmap enlarged = null;
         try {
             File tessDirectory = new File(context.getFilesDir(), "tesseract");
             if (!api.init(tessDirectory.getAbsolutePath(), "eng+rus")) {
                 throw new IllegalStateException("Tesseract не смог загрузить языковые данные.");
             }
+            api.setPageSegMode(TessBaseAPI.PageSegMode.PSM_AUTO);
             api.setImage(bitmap);
-            String text = api.getUTF8Text();
-            return text == null ? "" : text;
+            String bestText = safe(api.getUTF8Text());
+            int bestConfidence = api.meanConfidence();
+            double bestScore = qualityScore(bestText, bestConfidence);
+
+            int targetSide = Math.max(bitmap.getWidth(), bitmap.getHeight());
+            if (targetSide < 3000) {
+                float scale = Math.min(1.75f, 3000f / targetSide);
+                Matrix matrix = new Matrix();
+                matrix.setScale(scale, scale);
+                enlarged = Bitmap.createBitmap(
+                        bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(), matrix, true);
+                api.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT);
+                api.setImage(enlarged);
+                String enlargedText = safe(api.getUTF8Text());
+                int enlargedConfidence = api.meanConfidence();
+                if (qualityScore(enlargedText, enlargedConfidence) > bestScore) {
+                    bestText = enlargedText;
+                    bestConfidence = enlargedConfidence;
+                }
+            }
+            return new Recognition(bestText, bestConfidence);
         } finally {
             api.recycle();
+            if (enlarged != null && !enlarged.isRecycled()) {
+                enlarged.recycle();
+            }
         }
+    }
+
+    private static String safe(String text) {
+        return text == null ? "" : text.trim();
+    }
+
+    private static double qualityScore(String text, int confidence) {
+        if (text.isEmpty()) {
+            return 0;
+        }
+        int meaningful = 0;
+        int total = 0;
+        for (int offset = 0; offset < text.length();) {
+            int codePoint = text.codePointAt(offset);
+            offset += Character.charCount(codePoint);
+            if (Character.isWhitespace(codePoint)) {
+                continue;
+            }
+            total++;
+            if (Character.isLetterOrDigit(codePoint)
+                    || ".,:;!?-_/→=()[]•%".indexOf(codePoint) >= 0) {
+                meaningful++;
+            }
+        }
+        double readableRatio = total == 0 ? 0 : (double) meaningful / total;
+        return Math.max(0, confidence) * 0.65 + readableRatio * 35;
     }
 
     private static void copyLanguage(
@@ -72,7 +133,8 @@ final class TesseractOcr {
         }
     }
 
-    static JSONObject parseFields(Context context, String text) throws JSONException {
+    static JSONObject parseFields(Context context, Recognition recognition) throws JSONException {
+        String text = recognition.text;
         JSONObject fields = new JSONObject();
         JSONArray aiCommands = new JSONArray();
         Matcher commandMatcher = Pattern
@@ -115,6 +177,7 @@ final class TesseractOcr {
             fields.put("battle_result", "unknown");
         }
         fields.put("ocr_text", text);
+        fields.put("ocr_confidence", recognition.confidence);
         return fields;
     }
 

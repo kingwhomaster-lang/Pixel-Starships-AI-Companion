@@ -3407,15 +3407,33 @@ public final class MainActivity extends Activity {
                 if (bitmap == null) {
                     throw new IllegalArgumentException("Не удалось декодировать изображение.");
                 }
-                String text = TesseractOcr.recognize(this, bitmap);
-                JSONObject extractedFields = TesseractOcr.parseFields(this, text);
+                TesseractOcr.Recognition recognition = TesseractOcr.recognize(this, bitmap);
+                JSONObject extractedFields = TesseractOcr.parseFields(this, recognition);
+                JSONArray commands = extractedFields.optJSONArray("ai_commands");
+                JSONArray crew = extractedFields.optJSONArray("crew_candidates");
+                int structuredCount = (commands == null ? 0 : commands.length())
+                        + (crew == null ? 0 : crew.length());
+                boolean hasBattleResult = !"unknown".equals(
+                        extractedFields.optString("battle_result", "unknown"));
                 runOnUiThread(() -> {
-                    extractionSummaryView.setText(
-                            "Tesseract4Android распознал текст. Проверьте JSON: OCR может ошибаться."
-                    );
+                    String summary;
+                    if (recognition.text.isEmpty()) {
+                        summary = "Текст не распознан. Попробуйте фото с более крупным и чётким текстом.";
+                    } else if (recognition.confidence < 45) {
+                        summary = "Низкая уверенность OCR (" + recognition.confidence
+                                + "%). Текст может быть сильно искажён — проверьте его вручную.";
+                    } else if (structuredCount == 0 && !hasBattleResult) {
+                        summary = "Текст получен, но команды, экипаж и результат боя не распознаны. "
+                                + "См. сырой текст ниже; структурированные поля оставлены пустыми.";
+                    } else {
+                        summary = "Распознано структурированных записей: " + structuredCount
+                                + (hasBattleResult ? ", также найден результат боя." : ".");
+                    }
+                    extractionSummaryView.setText(summary);
                     extractedFieldsInput.setText(extractedFields.toString());
                     extractionReviewPanel.setVisibility(View.VISIBLE);
-                    resultView.setText("Проверьте и при необходимости исправьте поля перед сохранением.");
+                    resultView.setText("OCR не разбирает расположение отсеков корабля. "
+                            + "Проверьте сырой текст и исправьте распознанные поля вручную.");
                 });
             } catch (Exception error) {
                 runOnUiThread(() -> resultView.setText("Не удалось проанализировать изображение: " + error.getMessage()));
