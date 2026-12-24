@@ -1585,7 +1585,15 @@ public final class MainActivity extends Activity {
                     }
                     shipName.setText(saved.optString("name"));
                     int hullId = saved.optInt("hull_id", -1);
-                    int hullIndex = findHullPosition(hullItems, hullId);
+                    int hullIndex = findHullPosition(visibleHullItems, hullId);
+                    if (hullIndex < 0 && hullId >= 0) {
+                        showAllHulls.setChecked(true);
+                        refreshHullItems.run();
+                        hullIndex = findHullPosition(visibleHullItems, hullId);
+                    }
+                    if (hullIndex < 0) {
+                        hullIndex = 0;
+                    }
                     hullsSpinner.setSelection(hullIndex);
                     columns.setText(String.valueOf(saved.optInt("columns", 10)));
                     rows.setText(String.valueOf(saved.optInt("rows", 8)));
@@ -1769,7 +1777,7 @@ public final class MainActivity extends Activity {
 
     private static int roomUpgradeLevel(JSONObject room) {
         if (room == null) {
-            return 0;
+            return -1;
         }
         for (String key : new String[]{
                 "roomUpgradeLevel", "room_upgrade_level", "upgradeLevel", "upgrade_level", "level"
