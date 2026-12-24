@@ -6,17 +6,17 @@ android {
     namespace "com.blacklotos0.pixelstarships"
     compileSdk 35
 
-    def releaseStoreFile = System.getenv("ANDROID_RELEASE_STORE_FILE")
-    def releaseStorePassword = System.getenv("ANDROID_RELEASE_STORE_PASSWORD")
-    def releaseKeyAlias = System.getenv("ANDROID_RELEASE_KEY_ALIAS")
-    def releaseKeyPassword = System.getenv("ANDROID_RELEASE_KEY_PASSWORD")
-    if (releaseStoreFile && releaseStorePassword && releaseKeyAlias && releaseKeyPassword) {
+    def releaseSigningAvailable = System.getenv("ANDROID_RELEASE_STORE_FILE") &&
+            System.getenv("ANDROID_RELEASE_STORE_PASSWORD") &&
+            System.getenv("ANDROID_RELEASE_KEY_ALIAS") &&
+            System.getenv("ANDROID_RELEASE_KEY_PASSWORD")
+    if (releaseSigningAvailable) {
         signingConfigs {
             release {
-                storeFile file(releaseStoreFile)
-                storePassword releaseStorePassword
-                keyAlias releaseKeyAlias
-                keyPassword releaseKeyPassword
+                storeFile file(System.getenv("ANDROID_RELEASE_STORE_FILE"))
+                storePassword System.getenv("ANDROID_RELEASE_STORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_RELEASE_KEY_ALIAS")
+                keyPassword System.getenv("ANDROID_RELEASE_KEY_PASSWORD")
             }
         }
     }
@@ -31,7 +31,7 @@ android {
 
     buildTypes {
         release {
-            if (signingConfigs.hasProperty("release")) {
+            if (releaseSigningAvailable) {
                 signingConfig signingConfigs.release
             }
         }

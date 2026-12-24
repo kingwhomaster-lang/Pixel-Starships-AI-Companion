@@ -20,9 +20,16 @@ The builder has its own interface and does not copy Pixel Prestige's code or gra
 
 ## Build the Android app
 
-Open this repository in Android Studio with Android SDK 35 installed. The project uses Java 17 and Android Gradle Plugin 8.7.3. No Android SDK or Gradle installation is bundled in this repository yet.
+The easiest way to get the APK is GitHub Actions:
 
-The Android CI workflow builds a debug APK and publishes it as the `pixel-starships-companion-debug` artifact on successful runs.
+1. Open the **Actions** tab in GitHub.
+2. Choose **Build Android APK**.
+3. Select **Run workflow**.
+4. Download `pixel-starships-companion-debug` from the completed run.
+
+The workflow installs Java 17 and Android SDK 35 automatically and does not require an Android Studio installation.
+
+For a local build, open the project in Android Studio with Android SDK 35, JDK 17 and Android Gradle Plugin 8.7.3 installed, then run `Build > Build APK(s)`. The generated APK is in `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Run the Gemini screenshot service locally
 
