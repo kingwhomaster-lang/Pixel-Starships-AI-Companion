@@ -6,6 +6,8 @@ import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Typeface;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Bundle;
 import android.view.View;
@@ -37,6 +39,8 @@ import java.io.InputStream;
 import java.net.URL;
 import javax.net.ssl.HttpsURLConnection;
 import java.nio.charset.StandardCharsets;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -81,7 +85,6 @@ public final class MainActivity extends Activity {
     private EditText defenseInput;
     private EditText enemyAttackInput;
     private EditText enemyDefenseInput;
-    private EditText endpointInput;
     private EditText ratingInput;
     private EditText extractedFieldsInput;
     private Spinner outcomeSpinner;
@@ -172,9 +175,8 @@ public final class MainActivity extends Activity {
         Button saveButton = addButton(page, "Сохранить результат боя");
         saveButton.setOnClickListener(view -> saveBattle());
 
-        addHeading(page, "Анализ фото через Gemini");
-        addText(page, "Изображение будет отправлено на указанный HTTPS-сервер, который вызывает Gemini. API-ключ хранится только на сервере.");
-        endpointInput = addField(page, "HTTPS URL вашего сервера анализа", "");
+        addHeading(page, "Локальный анализ фото через Tesseract");
+        addText(page, "Распознавание выполняется на устройстве; исходный скриншот не сохраняется и не отправляется.");
         Button imageButton = addButton(page, "Выбрать скриншот");
         imageButton.setOnClickListener(view -> chooseScreenshot());
 
@@ -2970,13 +2972,17 @@ public final class MainActivity extends Activity {
                     if (command == null) {
                         throw new IllegalArgumentException("Каждая команда ИИ должна быть JSON-объектом.");
                     }
-                    JSONObject condition = findCatalogEntry(
+                    JSONObject condition = findCatalogEntryById(
                             conditionEntries,
-                            command.optString("condition_name", "")
+                            command,
+                            "condition_id",
+                            "condition_name"
                     );
-                    JSONObject action = findCatalogEntry(
+                    JSONObject action = findCatalogEntryById(
                             actionEntries,
-                            command.optString("action_name", "")
+                            command,
+                            "action_id",
+                            "action_name"
                     );
                     if (condition == null || action == null) {
                         throw new IllegalArgumentException(
@@ -3089,6 +3095,25 @@ public final class MainActivity extends Activity {
         return (int) numericValue;
     }
 
+    private static JSONObject findCatalogEntryById(
+            Map<String, JSONObject> entries,
+            JSONObject command,
+            String idKey,
+            String nameKey
+    ) {
+        if (command.has(idKey) && !command.isNull(idKey)) {
+            int id = command.optInt(idKey, -1);
+            for (JSONObject entry : entries.values()) {
+                if (entry.optInt("id", -1) == id
+                        || entry.optString("id", "").equals(String.valueOf(id))) {
+                    return entry;
+                }
+            }
+            return null;
+        }
+        return findCatalogEntry(entries, command.optString(nameKey, ""));
+    }
+
     private static JSONObject findCatalogEntry(Map<String, JSONObject> entries, String name) {
         String normalized = name.trim().toLowerCase(Locale.ROOT);
         if (normalized.isEmpty()) {
@@ -3144,20 +3169,15 @@ public final class MainActivity extends Activity {
         }
         Uri imageUri = data.getData();
         new AlertDialog.Builder(this)
-                .setTitle("Отправить скриншот в Gemini?")
-                .setMessage("Изображение будет передано вашему HTTPS-серверу и сервису Google Gemini для анализа.")
+                .setTitle("Распознать скриншот локально?")
+                .setMessage("Текст будет распознан Tesseract на этом устройстве. Изображение не отправляется.")
                 .setNegativeButton("Отмена", (dialog, which) -> dialog.dismiss())
-                .setPositiveButton("Отправить", (dialog, which) -> analyzeScreenshot(imageUri))
+                .setPositiveButton("Распознать", (dialog, which) -> analyzeScreenshot(imageUri))
                 .show();
     }
 
     private void analyzeScreenshot(Uri imageUri) {
-        String endpoint = endpointInput.getText().toString().trim();
-        if (!endpoint.startsWith("https://")) {
-            resultView.setText("Укажите HTTPS URL сервера анализа. API-ключ нельзя помещать в приложение.");
-            return;
-        }
-        resultView.setText("Анализирую скриншот…");
+        resultView.setText("Распознаю скриншот локально…");
         executor.execute(() -> {
             try {
                 ContentResolver resolver = getContentResolver();
@@ -3165,43 +3185,20 @@ public final class MainActivity extends Activity {
                 if (!"image/jpeg".equals(mime) && !"image/png".equals(mime) && !"image/webp".equals(mime)) {
                     throw new IllegalArgumentException("Поддерживаются только JPEG, PNG и WebP.");
                 }
-                byte[] image = readBounded(resolver.openInputStream(imageUri));
-                JSONObject payload = new JSONObject();
-                payload.put("mime_type", mime);
-                payload.put("image_base64", android.util.Base64.encodeToString(image, android.util.Base64.NO_WRAP));
-
-                HttpsURLConnection connection = (HttpsURLConnection) new URL(endpoint).openConnection();
-                connection.setRequestMethod("POST");
-                connection.setInstanceFollowRedirects(false);
-                connection.setConnectTimeout(10_000);
-                connection.setReadTimeout(45_000);
-                connection.setDoOutput(true);
-                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
-                byte[] requestBody = payload.toString().getBytes(StandardCharsets.UTF_8);
-                try (java.io.OutputStream output = connection.getOutputStream()) {
-                    output.write(requestBody);
+                Bitmap bitmap;
+                try (InputStream input = resolver.openInputStream(imageUri)) {
+                    byte[] image = readBounded(input);
+                    bitmap = BitmapFactory.decodeByteArray(image, 0, image.length);
                 }
-                int status = connection.getResponseCode();
-                InputStream responseStream = status >= 200 && status < 300
-                        ? connection.getInputStream()
-                        : connection.getErrorStream();
-                String response = readText(responseStream);
-                connection.disconnect();
-                if (status < 200 || status >= 300) {
-                    throw new IllegalStateException("Сервер анализа вернул HTTP " + status + ".");
+                if (bitmap == null) {
+                    throw new IllegalArgumentException("Не удалось декодировать изображение.");
                 }
-                JSONObject result = new JSONObject(response);
-                JSONObject extractedFields = result.optJSONObject("extracted_fields");
-                if (extractedFields == null) {
-                    throw new IllegalStateException("Ответ Gemini не содержит объекта extracted_fields.");
-                }
-                String summary = result.optString("summary", "Проверьте распознанные значения.");
-                String uncertainties = result.optJSONArray("uncertainties") == null
-                        ? "Не указаны"
-                        : result.optJSONArray("uncertainties").toString();
+                String text = recognizeWithTesseract(bitmap);
+                bitmap.recycle();
+                JSONObject extractedFields = parseOcrFields(text);
                 runOnUiThread(() -> {
                     extractionSummaryView.setText(
-                            "Сводка: " + summary + "\nНеуверенные значения: " + uncertainties
+                            "Tesseract распознал текст. Проверьте JSON: OCR может ошибаться."
                     );
                     extractedFieldsInput.setText(extractedFields.toString());
                     extractionReviewPanel.setVisibility(View.VISIBLE);
@@ -3211,6 +3208,86 @@ public final class MainActivity extends Activity {
                 runOnUiThread(() -> resultView.setText("Не удалось проанализировать изображение: " + error.getMessage()));
             }
         });
+    }
+
+    private String recognizeWithTesseract(Bitmap bitmap) throws Exception {
+        File languageDirectory = new File(getFilesDir(), "tesseract/tessdata");
+        if (!languageDirectory.isDirectory() && !languageDirectory.mkdirs()) {
+            throw new IllegalStateException("Не удалось создать каталог языковых данных Tesseract.");
+        }
+        copyTesseractLanguage("eng");
+        copyTesseractLanguage("rus");
+
+        com.googlecode.tesseract.android.TessBaseAPI api =
+                new com.googlecode.tesseract.android.TessBaseAPI();
+        try {
+            if (!api.init(new File(getFilesDir(), "tesseract").getAbsolutePath(), "eng+rus")) {
+                throw new IllegalStateException("Tesseract не смог загрузить языковые данные.");
+            }
+            api.setImage(bitmap);
+            String text = api.getUTF8Text();
+            return text == null ? "" : text;
+        } finally {
+            api.end();
+        }
+    }
+
+    private void copyTesseractLanguage(String language) throws Exception {
+        File destination = new File(
+                getFilesDir(),
+                "tesseract/tessdata/" + language + ".traineddata"
+        );
+        if (destination.isFile() && destination.length() > 100_000) {
+            return;
+        }
+        try (InputStream input = getAssets().open("tessdata/" + language + ".traineddata");
+             FileOutputStream output = new FileOutputStream(destination)) {
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                output.write(buffer, 0, count);
+            }
+        }
+    }
+
+    private JSONObject parseOcrFields(String text) throws JSONException {
+        JSONObject fields = new JSONObject();
+        JSONArray aiCommands = new JSONArray();
+        java.util.regex.Matcher commandMatcher = java.util.regex.Pattern
+                .compile("(?m)(\\d{1,4})\\s*(?:->|=>|→)\\s*(\\d{1,4})")
+                .matcher(text);
+        while (commandMatcher.find()) {
+            JSONObject command = new JSONObject();
+            command.put("condition_id", Integer.parseInt(commandMatcher.group(1)));
+            command.put("action_id", Integer.parseInt(commandMatcher.group(2)));
+            aiCommands.put(command);
+        }
+        fields.put("ai_commands", aiCommands);
+
+        JSONArray crewCandidates = new JSONArray();
+        java.util.regex.Matcher crewMatcher = java.util.regex.Pattern
+                .compile("(?m)^\\s*([^\\n=]{2,40})[=:]\\s*(\\d{1,3})\\s*$")
+                .matcher(text);
+        while (crewMatcher.find()) {
+            JSONObject member = new JSONObject();
+            member.put("name", crewMatcher.group(1).trim());
+            member.put("rating", Integer.parseInt(crewMatcher.group(2)));
+            crewCandidates.put(member);
+        }
+        fields.put("crew_candidates", crewCandidates);
+
+        String lower = text.toLowerCase(Locale.ROOT);
+        if (lower.contains("поражение") || lower.matches("(?s).*\\bloss\\b.*")
+                || lower.contains("lost") || lower.contains("defeat")) {
+            fields.put("battle_result", "loss");
+        } else if (lower.contains("победа") || lower.matches("(?s).*\\bwin\\b.*")
+                || lower.contains("victory")) {
+            fields.put("battle_result", "win");
+        } else {
+            fields.put("battle_result", "unknown");
+        }
+        fields.put("ocr_text", text);
+        return fields;
     }
 
     private static byte[] readBounded(InputStream stream) throws Exception {

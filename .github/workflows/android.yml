@@ -28,8 +28,6 @@ jobs:
           gradle-version: "8.9"
       - name: Test core and build debug APK
         run: gradle :core:selfTest :app:assembleDebug
-      - name: Test Gemini service
-        run: python3 -m unittest discover -s service -v
       - name: Publish debug APK
         uses: actions/upload-artifact@v4
         with:
